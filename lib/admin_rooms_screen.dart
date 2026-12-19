@@ -3,7 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'admin_service.dart';
-import 'roomly_logo.dart';
+import 'room_equipment_screen.dart';
 import 'roomly_customization.dart';
 
 class AdminRoomsScreen extends StatefulWidget {
@@ -135,7 +135,7 @@ class _AdminRoomsScreenState extends State<AdminRoomsScreen> {
         title: RmBrandTitle(
           organizationId: widget.organizationId,
           title: 'Rooms · ${widget.organizationName}',
-          ),
+        ),
         actions: [
           IconButton(
             tooltip: 'Refresh rooms',
@@ -254,6 +254,21 @@ class _AdminRoomsScreenState extends State<AdminRoomsScreen> {
                       : () => _openRoomForm(room),
                   icon: const Icon(Icons.edit_outlined),
                   label: const Text('Edit'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _saving
+                      ? null
+                      : () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => RoomEquipmentScreen(
+                                roomId: room['id'] as String,
+                                roomName: room['name'] as String,
+                              ),
+                            ),
+                          ),
+                  icon: const Icon(Icons.inventory_2_outlined),
+                  label: const Text('Equipment'),
                 ),
                 TextButton(
                   onPressed: _saving

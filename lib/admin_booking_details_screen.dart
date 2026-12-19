@@ -2,9 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'admin_service.dart';
-import 'roomly_logo.dart';
 import 'roomly_customization.dart';
+
+String _money(num cents) => NumberFormat.currency(
+      locale: 'en_CA',
+      symbol: 'CA\$',
+    ).format(cents / 100);
 
 class AdminBookingDetailsScreen extends StatefulWidget {
   const AdminBookingDetailsScreen({
@@ -25,8 +28,6 @@ class AdminBookingDetailsScreen extends StatefulWidget {
 
 class _AdminBookingDetailsScreenState
     extends State<AdminBookingDetailsScreen> {
-  late final AdminService _adminService;
-
   late final TextEditingController _titleController;
   late final TextEditingController _attendeesController;
 
@@ -34,17 +35,26 @@ class _AdminBookingDetailsScreenState
   late String _selectedStatus;
   late DateTime _startsAt;
   late DateTime _endsAt;
+  late bool _isPaid;
+
+  List<Map<String, dynamic>> _equipmentOptions = [];
+  Set<String> _selectedEquipment = {};
+  Set<String> _originalEquipment = {};
+  late final String _originalRoomId;
+  bool _loadingEquipment = true;
+
+  SupabaseClient get _db => Supabase.instance.client;
 
   bool _saving = false;
+  bool _refunding = false;
   String? _error;
 
   @override
   void initState() {
     super.initState();
 
-    _adminService = AdminService(Supabase.instance.client);
-
     final booking = widget.booking;
+    _isPaid = booking['payment_status'] == 'paid';
 
     _titleController =
         TextEditingController(text: booking['booking_title'] as String);
@@ -61,6 +71,58 @@ class _AdminBookingDetailsScreenState
 
     _endsAt =
         DateTime.parse(booking['booking_ends_at'] as String).toLocal();
+
+    _originalRoomId = _selectedRoomId;
+    _loadEquipment(initial: true);
+  }
+
+  Future<void> _loadEquipment({bool initial = false}) async {
+    setState(() => _loadingEquipment = true);
+
+    try {
+      if (initial) {
+        final current = await _db
+            .from('rm_booking_equipment')
+            .select('equipment_id')
+            .eq('booking_id', widget.booking['booking_id'] as String);
+
+        _originalEquipment = (current as List)
+            .map((row) => row['equipment_id'])
+            .whereType<String>()
+            .toSet();
+        _selectedEquipment = {..._originalEquipment};
+      }
+
+      final data = await _db.rpc(
+        'rm_admin_list_room_equipment',
+        params: {'p_room_id': _selectedRoomId},
+      );
+
+      final options = (data as List)
+          .map((item) => Map<String, dynamic>.from(item as Map))
+          .where(
+            (item) =>
+                item['active'] == true ||
+                _selectedEquipment.contains(item['id']),
+          )
+          .toList();
+
+      if (!mounted) return;
+
+      setState(() {
+        _equipmentOptions = options;
+        _loadingEquipment = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _loadingEquipment = false;
+        _error = error is PostgrestException
+            ? error.message
+            : 'Equipment could not be loaded.';
+      });
+    }
   }
 
   @override
@@ -130,6 +192,69 @@ class _AdminBookingDetailsScreenState
     });
   }
 
+  Future<void> _refundBooking() async {
+    if (_refunding || _saving) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Refund & cancel booking?'),
+        content: Text(
+          'Issue a full Stripe refund of '
+          '${_money((widget.booking['quoted_total_cents'] as num?) ?? 0)} '
+          'and cancel this booking?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Keep booking'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Refund & cancel'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      _refunding = true;
+      _error = null;
+    });
+
+    try {
+      await _db.functions.invoke(
+        'refund-booking',
+        body: {
+          'booking_id': widget.booking['booking_id'],
+          'cancel_booking': true,
+        },
+      );
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Booking refunded and cancelled.'),
+        ),
+      );
+      Navigator.pop(context, true);
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is FunctionException &&
+              error.details is Map &&
+              (error.details as Map)['error'] != null
+          ? (error.details as Map)['error'].toString()
+          : error.toString();
+      setState(() {
+        _refunding = false;
+        _error = message;
+      });
+    }
+  }
+
   Future<void> _saveChanges() async {
     final title = _titleController.text.trim();
     final attendees = int.tryParse(_attendeesController.text.trim());
@@ -155,21 +280,38 @@ class _AdminBookingDetailsScreenState
     });
 
     try {
-      await _adminService.adminUpdateBooking(
-        organizationId: widget.organizationId,
-        bookingId: widget.booking['booking_id'] as String,
-        roomId: _selectedRoomId,
-        title: title,
-        startsAt: _startsAt,
-        endsAt: _endsAt,
-        attendees: attendees,
-        status: _selectedStatus,
+      final bookingId = widget.booking['booking_id'] as String;
+
+      await _db.rpc(
+        'rm_admin_update_booking',
+        params: {
+          'p_organization_id': widget.organizationId,
+          'p_booking_id': bookingId,
+          'p_room_id': _selectedRoomId,
+          'p_title': title,
+          'p_starts_at': _startsAt.toUtc().toIso8601String(),
+          'p_ends_at': _endsAt.toUtc().toIso8601String(),
+          'p_attendees': attendees,
+          'p_status': _selectedStatus,
+          'p_equipment_ids': _selectedEquipment.toList(),
+        },
       );
+
+      final saved = await _db
+          .from('rm_bookings')
+          .select('quoted_total_cents')
+          .eq('id', bookingId)
+          .single();
 
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Booking updated.')),
+        SnackBar(
+          content: Text(
+            'Booking updated. New total '
+            '${_money(saved['quoted_total_cents'] as num)}.',
+          ),
+        ),
       );
 
       Navigator.pop(context, true);
@@ -195,6 +337,29 @@ class _AdminBookingDetailsScreenState
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (_isPaid) ...[
+            Card(
+              color: Theme.of(context).colorScheme.secondaryContainer,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Paid booking (${_money((widget.booking['quoted_total_cents'] as num?) ?? 0)})',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Room, time, and equipment cannot be modified on a paid '
+                      'booking. Issue a refund to cancel and rebook.',
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
           DropdownButtonFormField<String>(
             initialValue: _selectedRoomId,
             decoration: const InputDecoration(
@@ -209,11 +374,20 @@ class _AdminBookingDetailsScreenState
                   ),
                 )
                 .toList(),
-            onChanged: (value) {
-              if (value != null) {
-                setState(() => _selectedRoomId = value);
-              }
-            },
+            onChanged: _isPaid
+                ? null
+                : (value) {
+                    if (value == null || value == _selectedRoomId) return;
+
+                    setState(() {
+                      _selectedRoomId = value;
+                      _selectedEquipment = value == _originalRoomId
+                          ? {..._originalEquipment}
+                          : <String>{};
+                    });
+
+                    _loadEquipment();
+                  },
           ),
           const SizedBox(height: 16),
           TextField(
@@ -237,7 +411,7 @@ class _AdminBookingDetailsScreenState
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: _pickDate,
+                  onPressed: _isPaid ? null : _pickDate,
                   icon: const Icon(Icons.calendar_today_outlined),
                   label: Text(
                     DateFormat('EEE, MMM d').format(_startsAt),
@@ -251,7 +425,7 @@ class _AdminBookingDetailsScreenState
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: () => _pickTime(isStart: true),
+                  onPressed: _isPaid ? null : () => _pickTime(isStart: true),
                   icon: const Icon(Icons.schedule),
                   label: Text(
                     'Start: ${DateFormat.jm().format(_startsAt)}',
@@ -261,7 +435,7 @@ class _AdminBookingDetailsScreenState
               const SizedBox(width: 12),
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: () => _pickTime(isStart: false),
+                  onPressed: _isPaid ? null : () => _pickTime(isStart: false),
                   icon: const Icon(Icons.schedule),
                   label: Text(
                     'End: ${DateFormat.jm().format(_endsAt)}',
@@ -269,6 +443,46 @@ class _AdminBookingDetailsScreenState
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 16),
+          Text('Equipment', style: Theme.of(context).textTheme.titleMedium),
+          if (_loadingEquipment)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: LinearProgressIndicator(),
+            )
+          else if (_equipmentOptions.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('No equipment is set up for this room.'),
+            )
+          else
+            for (final item in _equipmentOptions)
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: _selectedEquipment.contains(item['id']),
+                onChanged: (_saving || _isPaid)
+                    ? null
+                    : (value) {
+                        setState(() {
+                          if (value == true) {
+                            _selectedEquipment.add(item['id'] as String);
+                          } else {
+                            _selectedEquipment.remove(item['id']);
+                          }
+                        });
+                      },
+                title: Text(item['name'] as String),
+                subtitle: Text(
+                  '${_money(item['hourly_rate_cents'] as num)}/hour'
+                  '${item['active'] == true ? '' : ' · inactive, kept on this booking'}',
+                ),
+              ),
+          const SizedBox(height: 4),
+          const Text(
+            'Totals are recalculated when you save. Items already on the '
+            'booking keep the price they were booked at.',
           ),
           const SizedBox(height: 16),
           DropdownButtonFormField<String>(
@@ -304,7 +518,7 @@ class _AdminBookingDetailsScreenState
           ],
           const SizedBox(height: 24),
           FilledButton.icon(
-            onPressed: _saving ? null : _saveChanges,
+            onPressed: (_saving || _refunding) ? null : _saveChanges,
             icon: _saving
                 ? const SizedBox(
                     width: 18,
@@ -314,6 +528,25 @@ class _AdminBookingDetailsScreenState
                 : const Icon(Icons.save_outlined),
             label: const Text('Save changes'),
           ),
+          if (_isPaid) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
+              onPressed: (_saving || _refunding) ? null : _refundBooking,
+              icon: _refunding
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.currency_exchange_outlined),
+              label: Text(
+                _refunding ? 'Refunding…' : 'Refund & cancel booking',
+              ),
+            ),
+          ],
         ],
       ),
     );

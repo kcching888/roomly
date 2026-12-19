@@ -143,6 +143,7 @@ Future<String> adminCreateBooking({
   required DateTime endsAt,
   required int attendees,
   String status = 'confirmed',
+  List<String> equipmentIds = const [],
 }) async {
   final result = await _db.rpc(
     'rm_admin_create_booking',
@@ -155,6 +156,7 @@ Future<String> adminCreateBooking({
       'p_ends_at': endsAt.toUtc().toIso8601String(),
       'p_attendees': attendees,
       'p_status': status,
+      if (equipmentIds.isNotEmpty) 'p_equipment_ids': equipmentIds,
     },
   );
 

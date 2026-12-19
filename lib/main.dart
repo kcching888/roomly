@@ -1,25 +1,25 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
+import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 import 'package:flutter/widgets.dart' as widgets show Row;
 
 import 'package:go_router/go_router.dart';
-//import 'package:flutter_web_plugins/url_strategy.dart';
 
 import 'admin_rooms_screen.dart';
 import 'admin_calendar_screen.dart';
 import 'admin_booking_details_screen.dart';
 import 'organization_profile_screen.dart';
-import 'platform_organizations_screen.dart';
 import 'admin_members_screen.dart';
 
 import 'organization_welcome.dart';
 import 'membership_status.dart';
 import 'add_member_dialog.dart';
-import 'roomly_logo.dart';
+import 'stripe_checkout_screen.dart';
 import 'roomly_customization.dart';
 import 'platform_access_gate.dart';
 
@@ -52,11 +52,73 @@ String readableError(Object error) {
     return error.message;
   }
 
+  if (error is FunctionException) {
+    final details = error.details;
+    if (details is Map && details['error'] != null) {
+      return details['error'].toString();
+    }
+    return error.reasonPhrase ?? 'Unable to complete the payment request.';
+  }
+
   if (error is FormatException) {
     return error.message;
   }
 
   return 'Unable to complete the request. Check your connection and retry.';
+}
+
+Future<bool> launchStripeCheckout(BuildContext context, String bookingId) async {
+  final response = await db.functions.invoke(
+    'create-checkout-session',
+    body: {
+      'booking_id': bookingId,
+      'embedded': kIsWeb,
+      if (kIsWeb) 'return_base_url': Uri.base.origin,
+    },
+  );
+
+  final data = Map<String, dynamic>.from(response.data as Map);
+
+  if (data['mode'] == 'embedded') {
+    final clientSecret = data['client_secret'] as String?;
+    final publishableKey = data['publishable_key'] as String?;
+    final stripeAccountId = data['stripe_account_id'] as String?;
+
+    if (clientSecret == null ||
+        publishableKey == null ||
+        stripeAccountId == null) {
+      throw const FormatException('Incomplete Stripe Embedded Checkout data.');
+    }
+
+    if (!context.mounted) return false;
+
+    final completed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute<bool>(
+        builder: (_) => StripeCheckoutScreen(
+          publishableKey: publishableKey,
+          stripeAccountId: stripeAccountId,
+          clientSecret: clientSecret,
+        ),
+      ),
+    );
+
+    return completed == true;
+  }
+
+  final url = data['url'] as String?;
+  if (url == null || url.isEmpty) {
+    throw const FormatException('Stripe Checkout URL was not returned.');
+  }
+
+  final launched = await launchUrl(
+    Uri.parse(url),
+    mode: LaunchMode.externalApplication,
+  );
+  if (!launched) {
+    throw const FormatException('Could not open Stripe Checkout.');
+  }
+  return false;
 }
 
 String bookingTime(DateTime value, String zone) {
@@ -141,15 +203,17 @@ class RoomSearch {
     return '${bookingTime(start, zone)} – ${endTime(end, zone)}';
   }
 
+  int estimateRate(num hourlyRateCents) {
+    return (hourlyRateCents * end.difference(start).inSeconds / 3600).ceil();
+  }
+
   int estimate(Row room) {
-    final rate = room['hourly_rate_cents'] as num;
-    return (rate * end.difference(start).inSeconds / 3600).ceil();
+    return estimateRate(room['hourly_rate_cents'] as num);
   }
 }
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  //usePathUrlStrategy();
   tzdata.initializeTimeZones();
 
   const url = String.fromEnvironment('SUPABASE_URL');
@@ -175,7 +239,7 @@ Future<void> main() async {
     return;
   }
 
-  await Supabase.initialize(url: url, anonKey: key);
+  await Supabase.initialize(url: url, publishableKey: key);
 
   runApp(const RoomlyApp());
 }
@@ -362,6 +426,8 @@ class _RoomlyAppState extends State<RoomlyApp> {
         path: '/o/:slug',
         builder: (context, state) {
           final slug = state.pathParameters['slug']!;
+          final paymentParam = state.uri.queryParameters['payment'];
+          final stripeConnectParam = state.uri.queryParameters['stripe_connect'];
 
           return StreamBuilder<AuthState>(
             stream: db.auth.onAuthStateChange,
@@ -383,6 +449,8 @@ class _RoomlyAppState extends State<RoomlyApp> {
                 key: ValueKey('$slug:$userId'),
                 organizationSlug: slug,
                 toggleTheme: _toggleTheme,
+                initialPaymentStatus: paymentParam,
+                initialStripeConnect: stripeConnectParam,
               );
             },
           );
@@ -432,10 +500,14 @@ class BookingHome extends StatefulWidget {
     super.key,
     required this.organizationSlug,
     required this.toggleTheme,
+    this.initialPaymentStatus,
+    this.initialStripeConnect,
   });
 
   final String organizationSlug;
   final VoidCallback toggleTheme;
+  final String? initialPaymentStatus;
+  final String? initialStripeConnect;
 
   @override
   State<BookingHome> createState() => _BookingHomeState();
@@ -468,6 +540,7 @@ class _BookingHomeState extends State<BookingHome> {
   String? _error;
   int _tab = 0;
   int _organizationRequest = 0;
+  bool _handledReturnParams = false;
 
   String get _zone {
     return _organization?['timezone'] as String? ?? 'America/Edmonton';
@@ -623,6 +696,48 @@ class _BookingHomeState extends State<BookingHome> {
       setState(() {
         _admin = isAdmin == true;
       });
+
+      if (!_handledReturnParams) {
+        _handledReturnParams = true;
+        final paymentParam = widget.initialPaymentStatus;
+        final connectParam = widget.initialStripeConnect;
+
+        if (paymentParam == 'return' || paymentParam == 'success') {
+          setState(() {
+            _tab = 1;
+            _bookings = _fetchBookings(false);
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Payment submitted! Your booking status is updating.'),
+            ),
+          );
+        } else if (paymentParam == 'cancelled') {
+          setState(() {
+            _tab = 1;
+            _bookings = _fetchBookings(false);
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Payment was cancelled. You can retry anytime from My bookings.'),
+            ),
+          );
+        } else if (connectParam == 'return' && isAdmin == true) {
+          try {
+            await db.functions.invoke(
+              'stripe-connect-onboarding',
+              body: {
+                'organization_id': organization['id'],
+                'action': 'status',
+              },
+            );
+            if (!mounted) return;
+            await _loadOrganizations();
+          } catch (_) {
+            // Non-blocking: admin can still refresh status from Organization profile.
+          }
+        }
+      }
     } catch (error) {
       if (!mounted || request != _organizationRequest) return;
       setState(() => _error = readableError(error));
@@ -796,7 +911,10 @@ class _BookingHomeState extends State<BookingHome> {
 
     var query = db
         .from('rm_bookings')
-        .select('*, rm_rooms(name)')
+        .select(
+          '*, rm_rooms(name), '
+          'rm_booking_equipment(equipment_name, hourly_rate_cents, line_total_cents)',
+        )
         .eq('organization_id', organization['id']);
 
     if (!admin) {
@@ -864,6 +982,7 @@ class _BookingHomeState extends State<BookingHome> {
         'booking_ends_at': booking['ends_at'],
         'attendees': booking['attendees'],
         'quoted_total_cents': booking['quoted_total_cents'],
+        'payment_status': booking['payment_status'],
       };
 
       final updated = await Navigator.push<bool>(
@@ -997,7 +1116,21 @@ class _BookingHomeState extends State<BookingHome> {
     final completed = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => BookingDialog(room: room, criteria: criteria),
+      builder: (_) => BookingDialog(
+        room: room,
+        criteria: criteria,
+        stripeChargesEnabled: _organization?['stripe_charges_enabled'] == true,
+        stripeTaxEnabled: _organization?['stripe_tax_enabled'] == true,
+        taxEnabled: _organization?['tax_enabled'] == true,
+        taxRateBps: (_organization?['tax_rate_bps'] as num?)?.toInt() ?? 0,
+        taxLabel: (_organization?['tax_label'] as String?) ?? 'GST',
+        province: (_organization?['province'] as String?) ?? 'AB',
+        pstEnabled: _organization?['pst_enabled'] == true,
+        pstRateBps: (_organization?['pst_rate_bps'] as num?)?.toInt() ?? 0,
+        pstLabel: (_organization?['pst_label'] as String?) ?? 'PST',
+        pstOnRooms: _organization?['pst_on_rooms'] == true,
+        pstOnEquipment: _organization?['pst_on_equipment'] != false,
+      ),
     );
 
     if (!mounted) return;
@@ -1007,6 +1140,40 @@ class _BookingHomeState extends State<BookingHome> {
     } else {
       // Availability may have changed while the dialog was open.
       _search();
+    }
+  }
+
+  Future<void> _payForBooking(Row booking) async {
+    setState(() {
+      _changingStatus = true;
+      _error = null;
+    });
+
+    try {
+      final completed = await launchStripeCheckout(
+        context,
+        booking['id'] as String,
+      );
+      if (!mounted) return;
+      setState(() {
+        _changingStatus = false;
+        if (completed) {
+          _bookings = _fetchBookings(_tab == 2);
+        }
+      });
+      if (completed) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Payment completed! Updating your booking status.'),
+          ),
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _changingStatus = false;
+        _error = readableError(error);
+      });
     }
   }
 
@@ -1075,23 +1242,16 @@ class _BookingHomeState extends State<BookingHome> {
       ),
     );
 
-    if (!mounted || savedName == null) return;
+    if (!mounted) return;
 
-    setState(() {
-      _organizations = _organizations.map((item) {
-        if (item['id'] != organizationId) return item;
+    await _loadOrganizations();
 
-        return <String, dynamic>{...item, 'name': savedName};
-      }).toList();
-
-      if (_organization?['id'] == organizationId) {
-        _organization = <String, dynamic>{..._organization!, 'name': savedName};
-      }
-    });
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Organization profile updated.')),
-    );
+    if (!mounted) return;
+    if (savedName != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Organization profile updated.')),
+      );
+    }
   }
 
   Widget _message(String title, String detail, {Widget? action}) {
@@ -1348,10 +1508,17 @@ class _BookingHomeState extends State<BookingHome> {
   );
 }
 
+  List<Row> _bookingEquipment(Row booking) {
+    final raw = booking['rm_booking_equipment'];
+    if (raw is! List) return const [];
+    return raw.map((item) => Map<String, dynamic>.from(item as Map)).toList();
+  }
+
   Widget _compactAdminBooking(Row booking) {
     final start = DateTime.parse(booking['starts_at'] as String);
     final end = DateTime.parse(booking['ends_at'] as String);
     final status = booking['status'] as String;
+    final equipment = _bookingEquipment(booking);
 
     final roomData = booking['rm_rooms'];
     final roomName = roomData is Map ? '${roomData['name'] ?? 'Room'}' : 'Room';
@@ -1456,6 +1623,15 @@ class _BookingHomeState extends State<BookingHome> {
           '$roomName · ${booking['attendees']} guests',
           style: TextStyle(fontSize: 16, height: 1.45, color: scheme.onSurfaceVariant),
         ),
+        if (equipment.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(
+            'Equipment: ${equipment.map((e) => e['equipment_name']).join(', ')}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+          ),
+        ],
       ],
     );
 
@@ -1613,6 +1789,7 @@ class _BookingHomeState extends State<BookingHome> {
                 final future = start.isAfter(DateTime.now());
                 final roomData = booking['rm_rooms'];
                 final roomName = roomData is Map ? roomData['name'] : 'Room';
+                final equipment = _bookingEquipment(booking);
 
                 return Card(
                   margin: const EdgeInsets.only(bottom: 12),
@@ -1632,19 +1809,81 @@ class _BookingHomeState extends State<BookingHome> {
                           '${bookingTime(start, _zone)}'
                           ' – ${endTime(end, _zone)}',
                         ),
+                        if (equipment.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: equipment.map((item) {
+                              final amount = item['line_total_cents'] as num?;
+                              final label = amount == null
+                                  ? '${item['equipment_name']}'
+                                  : '${item['equipment_name']} (${money(amount)})';
+                              return Chip(label: Text(label));
+                            }).toList(),
+                          ),
+                        ],
                         const SizedBox(height: 8),
+                        if ((booking['tax_cents'] as num? ?? 0) > 0 ||
+                            (booking['pst_cents'] as num? ?? 0) > 0) ...[
+                          Text(
+                            [
+                              'Subtotal: ${money((booking['subtotal_cents'] as num?) ?? (booking['quoted_total_cents'] as num))}',
+                              if ((booking['tax_cents'] as num? ?? 0) > 0)
+                                '${_organization?['tax_label'] ?? 'Tax'}: ${money(booking['tax_cents'] as num)}',
+                              if ((booking['pst_cents'] as num? ?? 0) > 0)
+                                '${_organization?['pst_label'] ?? 'PST'}: ${money(booking['pst_cents'] as num)}',
+                            ].join(' · '),
+                          ),
+                          const SizedBox(height: 4),
+                        ],
                         Text(
-                          '${money(booking['quoted_total_cents'] as num)}'
-                          ' quoted room rental',
+                          booking['payment_status'] == 'paid'
+                              ? '${money(booking['quoted_total_cents'] as num)} paid'
+                              : equipment.isEmpty
+                              ? '${money(booking['quoted_total_cents'] as num)} quoted room rental'
+                              : '${money(booking['quoted_total_cents'] as num)} quoted total',
                         ),
                         const SizedBox(height: 8),
-                        Chip(label: Text(status.toUpperCase())),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            Chip(label: Text(status.toUpperCase())),
+                            if (booking['payment_status'] != null &&
+                                booking['payment_status'] != 'not_required')
+                              Chip(
+                                label: Text(
+                                  'PAYMENT: ${(booking['payment_status'] as String).toUpperCase()}',
+                                ),
+                              ),
+                          ],
+                        ),
                         if (active && future) ...[
                           const SizedBox(height: 12),
                           Wrap(
                             spacing: 12,
                             runSpacing: 8,
                             children: [
+                              if (!adminView &&
+                                  _organization?['stripe_charges_enabled'] ==
+                                      true &&
+                                  (booking['payment_status'] == 'unpaid' ||
+                                      booking['payment_status'] == 'pending' ||
+                                      booking['payment_status'] == 'failed') &&
+                                  ((booking['subtotal_cents'] as num?) ??
+                                          (booking['quoted_total_cents']
+                                              as num)) >
+                                      0 &&
+                                  (status == 'confirmed' ||
+                                      booking['payment_status'] == 'pending'))
+                                FilledButton.icon(
+                                  onPressed: _changingStatus
+                                      ? null
+                                      : () => _payForBooking(booking),
+                                  icon: const Icon(Icons.payment_outlined),
+                                  label: const Text('Pay with Stripe'),
+                                ),
                               if (adminView && _admin)
                                 OutlinedButton.icon(
                                   onPressed: _changingStatus
@@ -1799,25 +2038,24 @@ class _BookingHomeState extends State<BookingHome> {
             ),
           );
 
-// New welcome screen for signed-out visitors.
-if (!_loadingOrganizations &&
-    _organization == null &&
-    db.auth.currentUser == null &&
-    _publicBranding != null) {
-  return OrganizationWelcome(
-    organizationId:
-        _publicBranding!['organization_id'] as String?,
-    organizationName:
-        _publicBranding!['organization_name'] as String? ??
-        'your organization',
-    showCreateAccount: _signupContext != null,
-    onSignIn: () => _authenticate(),
-    onCreateAccount: () => _authenticate(register: true),
-    onRetry: () => _loadOrganizations(),
-    photoAsset: 'assets/images/community_room.jpg',
-    error: _error,
-  );
-}
+    // Welcome screen for signed-out visitors.
+    if (!_loadingOrganizations &&
+        _organization == null &&
+        db.auth.currentUser == null &&
+        _publicBranding != null) {
+      return OrganizationWelcome(
+        organizationId: _publicBranding!['organization_id'] as String?,
+        organizationName:
+            _publicBranding!['organization_name'] as String? ??
+            'your organization',
+        showCreateAccount: _signupContext != null,
+        onSignIn: () => _authenticate(),
+        onCreateAccount: () => _authenticate(register: true),
+        onRetry: () => _loadOrganizations(),
+        photoAsset: 'assets/images/community_room.jpg',
+        error: _error,
+      );
+    }
 
     if (!_loadingOrganizations && _organization == null) {
       final signedIn = db.auth.currentUser != null;
@@ -2329,10 +2567,36 @@ class _AuthDialogState extends State<AuthDialog> {
 }
 
 class BookingDialog extends StatefulWidget {
-  const BookingDialog({super.key, required this.room, required this.criteria});
+  const BookingDialog({
+    super.key,
+    required this.room,
+    required this.criteria,
+    this.stripeChargesEnabled = false,
+    this.stripeTaxEnabled = false,
+    this.taxEnabled = false,
+    this.taxRateBps = 0,
+    this.taxLabel = 'GST',
+    this.province = 'AB',
+    this.pstEnabled = false,
+    this.pstRateBps = 0,
+    this.pstLabel = 'PST',
+    this.pstOnRooms = false,
+    this.pstOnEquipment = true,
+  });
 
   final Row room;
   final RoomSearch criteria;
+  final bool stripeChargesEnabled;
+  final bool stripeTaxEnabled;
+  final bool taxEnabled;
+  final int taxRateBps;
+  final String taxLabel;
+  final String province;
+  final bool pstEnabled;
+  final int pstRateBps;
+  final String pstLabel;
+  final bool pstOnRooms;
+  final bool pstOnEquipment;
 
   @override
   State<BookingDialog> createState() => _BookingDialogState();
@@ -2346,14 +2610,88 @@ class _BookingDialogState extends State<BookingDialog> {
   bool _busy = false;
   bool _attempted = false;
 
+  List<Row> _equipmentOptions = [];
+  final Set<String> _selectedEquipment = {};
+  bool _loadingEquipment = true;
+  String? _equipmentError;
+
   String? _error;
   Row? _created;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadEquipment();
+  }
 
   @override
   void dispose() {
     _title.dispose();
     super.dispose();
   }
+
+  Future<void> _loadEquipment() async {
+    setState(() {
+      _loadingEquipment = true;
+      _equipmentError = null;
+    });
+
+    try {
+      final data = await db
+          .from('rm_room_equipment')
+          .select('id, name, description, hourly_rate_cents')
+          .eq('room_id', widget.room['id'])
+          .eq('active', true)
+          .order('name');
+
+      if (!mounted) return;
+
+      setState(() {
+        _equipmentOptions = rows(data);
+        _loadingEquipment = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _loadingEquipment = false;
+        _equipmentError = readableError(error);
+      });
+    }
+  }
+
+  List<Row> get _selectedEquipmentItems {
+    return _equipmentOptions
+        .where((item) => _selectedEquipment.contains(item['id']))
+        .toList();
+  }
+
+  int get _roomEstimate => widget.criteria.estimate(widget.room);
+
+  int get _equipmentEstimate {
+    return _selectedEquipmentItems.fold(
+      0,
+      (sum, item) =>
+          sum + widget.criteria.estimateRate(item['hourly_rate_cents'] as num),
+    );
+  }
+
+  int get _subtotalEstimate => _roomEstimate + _equipmentEstimate;
+
+  int get _taxEstimate {
+    if (!widget.taxEnabled || widget.taxRateBps <= 0) return 0;
+    return (_subtotalEstimate * widget.taxRateBps / 10000).round();
+  }
+
+  int get _pstEstimate {
+    if (!widget.pstEnabled || widget.pstRateBps <= 0) return 0;
+    final base =
+        (widget.pstOnRooms ? _roomEstimate : 0) +
+        (widget.pstOnEquipment ? _equipmentEstimate : 0);
+    return (base * widget.pstRateBps / 10000).round();
+  }
+
+  int get _totalEstimate => _subtotalEstimate + _taxEstimate + _pstEstimate;
 
   Future<void> _submit() async {
     setState(() {
@@ -2372,6 +2710,8 @@ class _BookingDialogState extends State<BookingDialog> {
           'p_attendees': widget.criteria.attendees,
           'p_title': _title.text.trim(),
           'p_request_id': _requestId,
+          if (_selectedEquipment.isNotEmpty)
+            'p_equipment_ids': _selectedEquipment.toList(),
         },
       );
 
@@ -2390,6 +2730,191 @@ class _BookingDialogState extends State<BookingDialog> {
         _error = readableError(error);
       });
     }
+  }
+
+  bool _payingNow = false;
+
+  Future<void> _payNow() async {
+    final bookingId = _created?['id'] as String?;
+    if (bookingId == null || _payingNow) return;
+
+    setState(() {
+      _payingNow = true;
+      _error = null;
+    });
+
+    try {
+      final completed = await launchStripeCheckout(context, bookingId);
+      if (!mounted) return;
+      if (completed) {
+        Navigator.pop(context, true);
+      } else {
+        setState(() => _payingNow = false);
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _payingNow = false;
+        _error = readableError(error);
+      });
+    }
+  }
+
+  Widget _priceLine(String label, String amount, {bool emphasize = false}) {
+    final style = emphasize
+        ? Theme.of(context).textTheme.titleMedium
+        : Theme.of(context).textTheme.bodyMedium;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: widgets.Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(child: Text(label, style: style)),
+          const SizedBox(width: 12),
+          Text(amount, style: style),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEquipmentPicker() {
+    if (_loadingEquipment) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 8),
+        child: LinearProgressIndicator(),
+      );
+    }
+
+    if (_equipmentError != null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Equipment options could not be loaded: $_equipmentError',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: _busy ? null : _loadEquipment,
+              child: const Text('Retry equipment'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (_equipmentOptions.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 12),
+        Text(
+          'Optional equipment',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const SizedBox(height: 4),
+        for (final item in _equipmentOptions)
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            value: _selectedEquipment.contains(item['id']),
+            onChanged: _busy
+                ? null
+                : (checked) {
+                    setState(() {
+                      if (checked == true) {
+                        _selectedEquipment.add(item['id'] as String);
+                      } else {
+                        _selectedEquipment.remove(item['id']);
+                      }
+                    });
+                  },
+            title: Text(item['name'] as String),
+            subtitle: Text(
+              [
+                '${money(item['hourly_rate_cents'] as num)} / hour · '
+                    '${money(widget.criteria.estimateRate(item['hourly_rate_cents'] as num))} for this booking',
+                if (((item['description'] as String?) ?? '').isNotEmpty)
+                  item['description'] as String,
+              ].join('\n'),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildCostSummary(bool success) {
+    final selected = _selectedEquipmentItems;
+
+    if (success) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (selected.isNotEmpty) ...[
+            Text(
+              'Equipment: ${selected.map((e) => e['name'] as String).join(', ')}',
+            ),
+            const SizedBox(height: 8),
+          ],
+          Text(
+            '${money(_created!['quoted_total_cents'] as num)} quoted total',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+        ],
+      );
+    }
+
+    final useStripeTaxOnly = !widget.taxEnabled && widget.stripeTaxEnabled;
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(
+          alpha: 0.4,
+        ),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _priceLine('Room rental', money(_roomEstimate)),
+          for (final item in selected)
+            _priceLine(
+              '${item['name']} (${money(item['hourly_rate_cents'] as num)}/hr)',
+              money(
+                widget.criteria.estimateRate(item['hourly_rate_cents'] as num),
+              ),
+            ),
+          if ((widget.taxEnabled && _taxEstimate > 0) ||
+              (widget.pstEnabled && _pstEstimate > 0)) ...[
+            const Divider(height: 16),
+            _priceLine('Subtotal', money(_subtotalEstimate)),
+            if (widget.taxEnabled && _taxEstimate > 0)
+              _priceLine(
+                '${widget.taxLabel} (${(widget.taxRateBps / 100).toString()}% · ${widget.province})',
+                money(_taxEstimate),
+              ),
+            if (widget.pstEnabled && _pstEstimate > 0)
+              _priceLine(
+                '${widget.pstLabel} (${(widget.pstRateBps / 100).toString()}% · ${widget.province})',
+                money(_pstEstimate),
+              ),
+          ],
+          const Divider(height: 16),
+          _priceLine(
+            useStripeTaxOnly ? 'Estimated subtotal' : 'Estimated total',
+            money(_totalEstimate),
+            emphasize: true,
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -2438,30 +2963,40 @@ class _BookingDialogState extends State<BookingDialog> {
                       hintText: 'For example: Monthly planning meeting',
                     ),
                   ),
+                  _buildEquipmentPicker(),
+                  const SizedBox(height: 12),
                 ] else ...[
                   Text('Event: ${_title.text.trim()}'),
                   const SizedBox(height: 12),
                 ],
-                Text(
-                  '${money(success ? _created!['quoted_total_cents'] as num : widget.criteria.estimate(widget.room))}'
-                  ' room rental',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
+                _buildCostSummary(success),
                 const SizedBox(height: 8),
-                const Text(
-                  'CAD. Room-rental quote only; taxes, deposits and '
-                  'other charges are not calculated in this starter. '
-                  'No payment is collected.',
+                Text(
+                  widget.stripeChargesEnabled
+                      ? (widget.taxEnabled
+                            ? 'CAD. Includes ${widget.taxLabel} (${widget.province}). Payment is processed securely via Stripe Checkout.'
+                            : widget.stripeTaxEnabled
+                            ? 'CAD. Applicable GST/HST will be calculated at Stripe Checkout.'
+                            : 'CAD. Payment is processed securely via Stripe Checkout.')
+                      : 'CAD. Room and equipment rental quote only; taxes, deposits '
+                            'and other charges are not calculated. '
+                            'No payment is collected.',
                 ),
                 const SizedBox(height: 16),
                 Text(
                   success
-                      ? (_created!['status'] == 'pending'
-                            ? 'Your request is awaiting administrator approval.'
+                      ? (_created!['payment_status'] == 'pending'
+                            ? 'Complete payment via Stripe Checkout to confirm your room.'
+                            : _created!['status'] == 'pending'
+                            ? (_created!['payment_status'] == 'unpaid'
+                                  ? 'Your request is awaiting administrator approval. Once approved, you can pay via Stripe from My bookings.'
+                                  : 'Your request is awaiting administrator approval.')
                             : 'Your room is reserved.')
                       : approval
                       ? 'This room requires administrator approval.'
-                      : 'This room can be confirmed immediately.',
+                      : (widget.stripeChargesEnabled && _totalEstimate > 0
+                            ? 'You will be directed to Stripe Checkout to complete payment.'
+                            : 'This room can be confirmed immediately.'),
                 ),
                 if (success) ...[
                   const SizedBox(height: 12),
@@ -2488,10 +3023,26 @@ class _BookingDialogState extends State<BookingDialog> {
         ),
         actions: success
             ? [
-                FilledButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('View my bookings'),
-                ),
+                if (_created!['payment_status'] == 'pending' &&
+                    widget.stripeChargesEnabled) ...[
+                  TextButton(
+                    onPressed: _payingNow
+                        ? null
+                        : () => Navigator.pop(context, true),
+                    child: const Text('Pay later'),
+                  ),
+                  FilledButton.icon(
+                    onPressed: _payingNow ? null : _payNow,
+                    icon: const Icon(Icons.payment_outlined),
+                    label: Text(
+                      _payingNow ? 'Opening Stripe…' : 'Pay with Stripe',
+                    ),
+                  ),
+                ] else
+                  FilledButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const Text('View my bookings'),
+                  ),
               ]
             : [
                 TextButton(

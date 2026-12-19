@@ -3,7 +3,6 @@ import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'admin_service.dart';
-import 'roomly_logo.dart';
 import 'roomly_customization.dart';
 
 class AdminCreateBookingScreen extends StatefulWidget {
@@ -51,6 +50,32 @@ int _customerSearchRequest = 0;
   bool _saving = false;
   String? _error;
 
+  List<Map<String, dynamic>> _equipmentOptions = [];
+  Set<String> _selectedEquipment = {};
+  bool _loadingEquipment = true;
+
+  SupabaseClient get _db => Supabase.instance.client;
+
+  String _money(num cents) => NumberFormat.currency(
+        locale: 'en_CA',
+        symbol: 'CA\$',
+      ).format(cents / 100);
+
+  int _estimateRate(num hourlyRateCents) {
+    final seconds = _endsAt.difference(_startsAt).inSeconds;
+    if (seconds <= 0) return 0;
+    return (hourlyRateCents * seconds / 3600).ceil();
+  }
+
+  int get _equipmentEstimate {
+    return _equipmentOptions
+        .where((item) => _selectedEquipment.contains(item['id']))
+        .fold(
+          0,
+          (sum, item) => sum + _estimateRate(item['hourly_rate_cents'] as num),
+        );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -60,6 +85,37 @@ int _customerSearchRequest = 0;
     _selectedRoomId = widget.initialRoomId;
     _startsAt = widget.initialStart;
     _endsAt = widget.initialStart.add(const Duration(hours: 1));
+    _loadEquipment();
+  }
+
+  Future<void> _loadEquipment() async {
+    setState(() => _loadingEquipment = true);
+
+    try {
+      final data = await _db.rpc(
+        'rm_admin_list_room_equipment',
+        params: {'p_room_id': _selectedRoomId},
+      );
+
+      final options = (data as List)
+          .map((item) => Map<String, dynamic>.from(item as Map))
+          .where((item) => item['active'] == true)
+          .toList();
+
+      if (!mounted) return;
+
+      setState(() {
+        _equipmentOptions = options;
+        _loadingEquipment = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+
+      setState(() {
+        _equipmentOptions = [];
+        _loadingEquipment = false;
+      });
+    }
   }
 
   @override
@@ -366,6 +422,7 @@ Widget _customerPicker() {
         endsAt: _endsAt,
         attendees: attendees,
         status: _status,
+        equipmentIds: _selectedEquipment.toList(),
       );
 
       if (!mounted) return;
@@ -393,7 +450,7 @@ Widget _customerPicker() {
       appBar: AppBar(
         title: RmBrandTitle(
           organizationId: widget.organizationId,
-          title: 'Create booking'
+          title: 'Create booking',
         ),
       ),
       body: ListView(
@@ -416,8 +473,12 @@ Widget _customerPicker() {
   );
 }).toList(),
             onChanged: (value) {
-              if (value != null) {
-                setState(() => _selectedRoomId = value);
+              if (value != null && value != _selectedRoomId) {
+                setState(() {
+                  _selectedRoomId = value;
+                  _selectedEquipment = {};
+                });
+                _loadEquipment();
               }
             },
           ),
@@ -478,6 +539,50 @@ Widget _customerPicker() {
               ),
             ],
           ),
+          const SizedBox(height: 16),
+          Text('Equipment', style: Theme.of(context).textTheme.titleMedium),
+          if (_loadingEquipment)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: LinearProgressIndicator(),
+            )
+          else if (_equipmentOptions.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('No active equipment is set up for this room.'),
+            )
+          else ...[
+            for (final item in _equipmentOptions)
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: _selectedEquipment.contains(item['id']),
+                onChanged: _saving
+                    ? null
+                    : (checked) {
+                        setState(() {
+                          if (checked == true) {
+                            _selectedEquipment.add(item['id'] as String);
+                          } else {
+                            _selectedEquipment.remove(item['id']);
+                          }
+                        });
+                      },
+                title: Text(item['name'] as String),
+                subtitle: Text(
+                  '${_money(item['hourly_rate_cents'] as num)} / hour · '
+                  '${_money(_estimateRate(item['hourly_rate_cents'] as num))} estimated',
+                ),
+              ),
+            if (_selectedEquipment.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  'Estimated equipment rental: ${_money(_equipmentEstimate)}',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+              ),
+          ],
           const SizedBox(height: 16),
           DropdownButtonFormField<String>(
             initialValue: _status,
