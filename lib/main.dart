@@ -9,8 +9,8 @@ import 'package:uuid/uuid.dart';
 import 'package:flutter/widgets.dart' as widgets show Row;
 
 import 'package:go_router/go_router.dart';
-import 'package:flutter_web_plugins/url_strategy.dart';
 
+import 'organization_welcome.dart';
 import 'admin_rooms_screen.dart';
 import 'admin_calendar_screen.dart';
 import 'admin_booking_details_screen.dart';
@@ -21,6 +21,7 @@ import 'admin_members_screen.dart';
 import 'membership_status.dart';
 import 'add_member_dialog.dart';
 import 'stripe_checkout_screen.dart';
+import 'roomly_logo.dart';
 
 typedef Row = Map<String, dynamic>;
 
@@ -213,7 +214,6 @@ class RoomSearch {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  usePathUrlStrategy();
   tzdata.initializeTimeZones();
 
   const url = String.fromEnvironment('SUPABASE_URL');
@@ -1853,11 +1853,27 @@ class _BookingHomeState extends State<BookingHome> {
             ),
           );
 
+    if (!_loadingOrganizations &&
+        _organization == null &&
+        db.auth.currentUser == null &&
+        _signupContext != null) {
+      return OrganizationWelcome(
+        organizationName:
+            _signupContext!['organization_name'] as String? ??
+            'your community',
+        onSignIn: () => _authenticate(),
+        onCreateAccount: () => _authenticate(register: true),
+        onRetry: () => _loadOrganizations(),
+        photoAsset: 'assets/images/community_room.jpg',
+        error: _error,
+      );
+    }
+
     if (!_loadingOrganizations && _organization == null) {
       final signedIn = db.auth.currentUser != null;
 
       return Scaffold(
-        appBar: AppBar(title: const Text('Roomly')),
+        appBar: AppBar(title: const RoomlyLogo()),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -1966,14 +1982,7 @@ class _BookingHomeState extends State<BookingHome> {
     }
     return Scaffold(
       appBar: AppBar(
-        title: const widgets.Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.meeting_room_outlined),
-            SizedBox(width: 8),
-            Text('Roomly'),
-          ],
-        ),
+        title: const RoomlyLogo(),
         actions: [
           if (db.auth.currentUser != null)
             FutureBuilder<bool>(
