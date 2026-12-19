@@ -1,0 +1,471 @@
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+const supabase = createClient(
+  supabaseUrl,
+  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+);
+
+const mailtrapToken = Deno.env.get("MAILTRAP_API_TOKEN")!;
+const mailtrapSandboxInboxId = (Deno.env.get("MAILTRAP_SANDBOX_INBOX_ID") ?? "").trim();
+const webhookSecret = (Deno.env.get("NOTIFICATION_WEBHOOK_SECRET") ?? "").trim();
+const fromEmail = Deno.env.get("MAILTRAP_FROM_EMAIL") ?? "noreply@roomly.local";
+const fromName = Deno.env.get("MAILTRAP_FROM_NAME") ?? "Roomly";
+const roomlyLogoUrl = (Deno.env.get("ROOMLY_LOGO_URL") ?? "").trim();
+const appUrl = (Deno.env.get("ROOMLY_APP_URL") ?? "http://localhost:5000")
+  .replace(/\/+$/, "");
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function money(cents: unknown): string {
+  const amount = Number(cents ?? 0) / 100;
+  return new Intl.NumberFormat("en-CA", {
+    style: "currency",
+    currency: "CAD",
+  }).format(amount);
+}
+
+function bookingTime(value: string, timezone: string) {
+  return new Intl.DateTimeFormat("en-CA", {
+    dateStyle: "full",
+    timeStyle: "short",
+    timeZone: timezone,
+  }).format(new Date(value));
+}
+
+function orgLink(payload: Record<string, unknown>): string {
+  const slug = payload.organization_slug as string | undefined;
+  return slug ? `${appUrl}/o/${slug}` : appUrl;
+}
+
+function resolveLogoUrl(rawPath: string): string {
+  const trimmed = rawPath.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+    return trimmed;
+  }
+  const clean = trimmed.replace(/^\/+/, "");
+  return `${supabaseUrl.replace(/\/+$/, "")}/storage/v1/object/public/organization-media/${clean}`;
+}
+
+function emailHeaderHtml(
+  organizationName: string,
+  logoUrl: string,
+): string {
+  if (logoUrl) {
+    return `
+      <div style="margin-bottom:20px; padding-bottom:16px; border-bottom:1px solid #e6e3db; display:flex; align-items:center; gap:12px;">
+        <img src="${escapeHtml(logoUrl)}" alt="${escapeHtml(organizationName)}" style="max-height:56px; max-width:180px; width:auto; height:auto; display:block;" />
+        <div style="font-size:18px; font-weight:700; color:#1f1e1b;">${escapeHtml(organizationName)}</div>
+      </div>
+    `;
+  }
+  return `
+    <div style="margin-bottom:20px; padding-bottom:12px; border-bottom:1px solid #e6e3db;">
+      <h2 style="margin:0; color:#01696F;">${escapeHtml(organizationName)}</h2>
+    </div>
+  `;
+}
+
+function emailFooterHtml(): string {
+  const badge = roomlyLogoUrl
+    ? `<img src="${escapeHtml(roomlyLogoUrl)}" alt="Roomly" style="height:24px; width:auto; vertical-align:middle; margin-right:6px;" />`
+    : `<span style="display:inline-block; width:22px; height:22px; line-height:22px; text-align:center; border-radius:6px; background:#01696F; color:#ffffff; font-weight:700; font-size:13px; vertical-align:middle; margin-right:6px;">R</span>`;
+
+  return `
+    <div style="margin-top:28px; padding-top:16px; border-top:1px solid #e6e3db; text-align:center; color:#6b6963; font-size:12px;">
+      <div style="margin-bottom:4px;">
+        ${badge}
+        <span style="vertical-align:middle; font-weight:600; color:#01696F; font-size:13px;">Roomly</span>
+      </div>
+      <div>Powered by Roomly</div>
+    </div>
+  `;
+}
+
+function invoiceTableHtml(
+  payload: Record<string, unknown>,
+  { heading, totalLabel }: { heading: string; totalLabel: string },
+): string {
+  const roomName = escapeHtml(payload.room_name ?? "Room");
+  const roomCents = Number(payload.room_total_cents ?? 0);
+  const equipmentTotalCents = Number(payload.equipment_total_cents ?? 0);
+  const equipment = Array.isArray(payload.equipment)
+    ? (payload.equipment as Array<Record<string, unknown>>)
+    : [];
+  const subtotalCents = Number(
+    payload.subtotal_cents ?? payload.quoted_total_cents ?? 0,
+  );
+  const taxCents = Number(payload.tax_cents ?? 0);
+  const taxLabel = escapeHtml(payload.tax_label ?? "GST");
+  const taxBps = Number(payload.tax_rate_bps ?? 0);
+  const taxNumber = String(payload.tax_number ?? "").trim();
+  const pstCents = Number(payload.pst_cents ?? 0);
+  const pstLabel = escapeHtml(payload.pst_label ?? "PST");
+  const pstBps = Number(payload.pst_rate_bps ?? 0);
+  const pstNumber = String(payload.pst_number ?? "").trim();
+  const province = escapeHtml(payload.province ?? "");
+  const totalCents = Number(payload.quoted_total_cents ?? subtotalCents);
+
+  if (totalCents <= 0) return "";
+
+  const bookingId = escapeHtml(payload.booking_id ?? "");
+  const orgAddress = String(payload.organization_address ?? "").trim();
+  const orgEmail = String(payload.organization_email ?? "").trim();
+
+  const row = (label: string, amount: string, bold = false) => `
+    <tr>
+      <td style="padding:6px 0; border-bottom:1px solid #eceae4; ${bold ? "font-weight:700;" : ""}">${label}</td>
+      <td style="padding:6px 0; border-bottom:1px solid #eceae4; text-align:right; ${bold ? "font-weight:700;" : ""}">${amount}</td>
+    </tr>
+  `;
+
+  let lines = "";
+  if (roomCents > 0) {
+    lines += row(`${roomName} rental`, money(roomCents));
+  }
+  if (equipment.length > 0) {
+    for (const eq of equipment) {
+      lines += row(
+        `Equipment: ${escapeHtml(eq.name ?? "Item")}`,
+        money(eq.line_total_cents ?? 0),
+      );
+    }
+  } else if (equipmentTotalCents > 0) {
+    lines += row("Equipment rental", money(equipmentTotalCents));
+  }
+
+  if (taxCents > 0 || pstCents > 0) {
+    lines += row("Subtotal", money(subtotalCents));
+  }
+  if (taxCents > 0) {
+    const pct = taxBps > 0 ? ` (${taxBps / 100}%${province ? ` · ${province}` : ""})` : "";
+    lines += row(`${taxLabel}${pct}`, money(taxCents));
+  }
+  if (pstCents > 0) {
+    const pct = pstBps > 0 ? ` (${pstBps / 100}%${province ? ` · ${province}` : ""})` : "";
+    lines += row(`${pstLabel}${pct}`, money(pstCents));
+  }
+  lines += row(totalLabel, money(totalCents), true);
+
+  const metaParts: string[] = [];
+  if (bookingId) metaParts.push(`Reference: ${bookingId}`);
+  if (taxNumber) metaParts.push(`${taxLabel} #: ${escapeHtml(taxNumber)}`);
+  if (pstNumber) metaParts.push(`${pstLabel} #: ${escapeHtml(pstNumber)}`);
+  if (orgAddress) metaParts.push(escapeHtml(orgAddress));
+  if (orgEmail) metaParts.push(escapeHtml(orgEmail));
+
+  return `
+    <div style="margin:16px 0; padding:16px; border:1px solid #dedad0; border-radius:8px; background:#faf9f5;">
+      <h3 style="margin:0 0 10px 0; font-size:15px;">${escapeHtml(heading)}</h3>
+      <table style="width:100%; border-collapse:collapse; font-size:14px;">
+        ${lines}
+      </table>
+      ${metaParts.length > 0 ? `<p style="margin:10px 0 0 0; font-size:12px; color:#5c5a55;">${metaParts.join(" · ")}</p>` : ""}
+    </div>
+  `;
+}
+
+function subjectFor(eventType: string, payload: Record<string, unknown>) {
+  const organization = payload.organization_name ?? "Roomly";
+
+  switch (eventType) {
+    case "membership_request_submitted":
+      return `New membership request · ${organization}`;
+    case "membership_request_approved":
+      return `Your ${organization} membership was approved`;
+    case "membership_request_rejected":
+      return `Your ${organization} membership request was not approved`;
+    case "booking_requested":
+      return `Booking request received · ${organization}`;
+    case "booking_approved":
+      return payload.payment_status === "unpaid" || payload.payment_status === "pending"
+        ? `Booking approved (payment due) · ${organization}`
+        : `Booking confirmed · ${organization}`;
+    case "booking_declined":
+      return `Booking request declined · ${organization}`;
+    case "booking_cancelled":
+      return `Booking cancelled · ${organization}`;
+    case "booking_updated":
+      return `Booking updated · ${organization}`;
+    case "booking_expired":
+      return `Booking request expired · ${organization}`;
+    case "booking_reminder":
+      return `Upcoming booking reminder · ${organization}`;
+    case "payment_received":
+      return `Payment receipt & booking confirmed · ${organization}`;
+    case "payment_refunded":
+      return `Payment refunded · ${organization}`;
+    default:
+      return `Roomly update · ${organization}`;
+  }
+}
+
+function bodyFor(eventType: string, payload: Record<string, unknown>) {
+  const organization = escapeHtml(payload.organization_name ?? "Roomly");
+  const room = escapeHtml(payload.room_name ?? "your reserved room");
+  const title = escapeHtml(payload.booking_title ?? "Your booking");
+  const startsAt = payload.starts_at as string | undefined;
+  const endsAt = payload.ends_at as string | undefined;
+  const timezone = (payload.timezone as string | undefined) ?? "America/Edmonton";
+  const link = orgLink(payload);
+
+  const schedule = startsAt && endsAt
+    ? `<p><strong>${bookingTime(startsAt, timezone)}</strong> to <strong>${bookingTime(endsAt, timezone)}</strong></p>`
+    : "";
+
+  switch (eventType) {
+    case "membership_request_submitted":
+      return `
+        <p>A new membership request was submitted for <strong>${organization}</strong>.</p>
+        <p><strong>Name:</strong> ${escapeHtml(payload.applicant_name ?? "Not provided")}</p>
+        <p><strong>Email:</strong> ${escapeHtml(payload.applicant_email ?? "")}</p>
+        <p>Open <strong>Manage members → Pending requests</strong> to review it.</p>
+      `;
+
+    case "membership_request_approved":
+      return `
+        <p>Your membership request for <strong>${organization}</strong> was approved.</p>
+        <p>You can now sign in and book available rooms.</p>
+        <p><a href="${link}">Open ${organization}</a></p>
+      `;
+
+    case "membership_request_rejected":
+      return `
+        <p>Your membership request for <strong>${organization}</strong> was not approved.</p>
+        ${payload.review_note ? `<p><strong>Note:</strong> ${escapeHtml(payload.review_note)}</p>` : ""}
+        <p>You may submit a new request later if circumstances change.</p>
+      `;
+
+    case "booking_requested":
+      return `
+        <p>Your booking request for <strong>${title}</strong> was received.</p>
+        <p><strong>Room:</strong> ${room}</p>
+        ${schedule}
+        ${invoiceTableHtml(payload, { heading: "Booking Quote", totalLabel: "Estimated total (CAD)" })}
+        <p>The organization administrator will review the request.</p>
+      `;
+
+    case "booking_approved": {
+      const needsPayment =
+        payload.payment_status === "unpaid" || payload.payment_status === "pending";
+      return `
+        <p>Your booking for <strong>${title}</strong> is ${needsPayment ? "approved and awaiting payment" : "confirmed"}.</p>
+        <p><strong>Room:</strong> ${room}</p>
+        ${schedule}
+        ${needsPayment ? invoiceTableHtml(payload, { heading: "Invoice", totalLabel: "Total due (CAD)" }) : ""}
+        ${needsPayment ? `<p>Open <strong>My bookings</strong> in Roomly and click <strong>Pay with Stripe</strong> to complete payment: <a href="${link}">${link}</a></p>` : ""}
+      `;
+    }
+
+    case "payment_received": {
+      const paidAt = payload.paid_at as string | undefined;
+      return `
+        <p>Thank you! Your payment has been received and your booking for <strong>${title}</strong> is confirmed.</p>
+        <p><strong>Room:</strong> ${room}</p>
+        ${schedule}
+        ${paidAt ? `<p><strong>Paid on:</strong> ${bookingTime(paidAt, timezone)}</p>` : ""}
+        ${invoiceTableHtml(payload, { heading: "Payment Receipt", totalLabel: "Total paid (CAD)" })}
+        <p><a href="${link}">View in My bookings</a></p>
+      `;
+    }
+
+    case "payment_refunded":
+      return `
+        <p>A refund has been processed for your booking <strong>${title}</strong> at <strong>${organization}</strong>.</p>
+        <p><strong>Room:</strong> ${room}</p>
+        ${schedule}
+        ${invoiceTableHtml(payload, { heading: "Refund Summary", totalLabel: "Total (CAD)" })}
+      `;
+
+    case "booking_declined":
+      return `
+        <p>Your booking request for <strong>${title}</strong> was declined.</p>
+        <p><strong>Room:</strong> ${room}</p>
+        ${schedule}
+      `;
+
+    case "booking_cancelled":
+      return `
+        <p>Your booking for <strong>${title}</strong> was cancelled.</p>
+        <p><strong>Room:</strong> ${room}</p>
+        ${schedule}
+      `;
+
+    case "booking_expired":
+      return `
+        <p>Your pending booking for <strong>${title}</strong> expired before payment or approval was completed.</p>
+        <p><strong>Room:</strong> ${room}</p>
+        ${schedule}
+        <p>You can submit a new booking anytime at <a href="${link}">${link}</a>.</p>
+      `;
+
+    case "booking_updated":
+      return `
+        <p>Your booking for <strong>${title}</strong> was updated.</p>
+        <p><strong>Room:</strong> ${room}</p>
+        ${schedule}
+        ${invoiceTableHtml(payload, { heading: "Updated Booking Summary", totalLabel: "Total (CAD)" })}
+      `;
+
+    case "booking_reminder":
+      return `
+        <p>This is a reminder for your upcoming booking.</p>
+        <p><strong>${title}</strong></p>
+        <p><strong>Room:</strong> ${room}</p>
+        ${schedule}
+      `;
+
+    default:
+      return `<p>You have a Roomly update for ${organization}.</p>`;
+  }
+}
+
+async function sendEmail(
+  to: string,
+  eventType: string,
+  payload: Record<string, unknown>,
+  logoUrl: string,
+) {
+  const endpoint = mailtrapSandboxInboxId
+    ? `https://sandbox.api.mailtrap.io/api/send/${mailtrapSandboxInboxId}`
+    : "https://send.api.mailtrap.io/api/send";
+
+  const orgName = String(payload.organization_name ?? fromName);
+
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${mailtrapToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from: {
+        email: fromEmail,
+        name: orgName,
+      },
+      to: [{ email: to }],
+      subject: subjectFor(eventType, payload),
+      html: `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin:0 auto; color:#1f1e1b;">
+          ${emailHeaderHtml(orgName, logoUrl)}
+          ${bodyFor(eventType, payload)}
+          ${emailFooterHtml()}
+        </div>
+      `,
+      category: eventType,
+    }),
+  });
+
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(`Mailtrap request failed: ${response.status} ${detail}`);
+  }
+}
+
+Deno.serve(async (req: Request) => {
+  if (webhookSecret) {
+    const provided = req.headers.get("x-webhook-secret") ?? "";
+    if (provided !== webhookSecret) {
+      return new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+  }
+
+  const { data: queued, error: queueError } = await supabase
+    .from("rm_notification_queue")
+    .select("*")
+    .eq("status", "queued")
+    .order("created_at")
+    .limit(25);
+
+  if (queueError) {
+    return new Response(JSON.stringify({ error: queueError.message }), {
+      status: 500,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  // Cache organization logo paths from rm_branding for notifications that didn't include one.
+  const orgIds = Array.from(
+    new Set((queued ?? []).map((n) => n.organization_id).filter(Boolean)),
+  );
+  const logoByOrg = new Map<string, string>();
+  if (orgIds.length > 0) {
+    const { data: brandingRows } = await supabase
+      .from("rm_branding")
+      .select("organization_id, logo_path")
+      .in("organization_id", orgIds);
+    for (const row of brandingRows ?? []) {
+      if (row.logo_path) {
+        logoByOrg.set(row.organization_id, resolveLogoUrl(row.logo_path));
+      }
+    }
+  }
+
+  let sent = 0;
+  let failed = 0;
+
+  for (const notification of queued ?? []) {
+    try {
+      const payload = (notification.payload ?? {}) as Record<string, unknown>;
+      const rawLogo = String(payload.organization_logo_path ?? "").trim();
+      const logoUrl = rawLogo
+        ? resolveLogoUrl(rawLogo)
+        : (logoByOrg.get(notification.organization_id) ?? "");
+
+      await sendEmail(
+        notification.recipient_email,
+        notification.event_type,
+        payload,
+        logoUrl,
+      );
+
+      await supabase
+        .from("rm_notification_queue")
+        .update({
+          status: "sent",
+          sent_at: new Date().toISOString(),
+          last_error: null,
+        })
+        .eq("id", notification.id);
+
+      sent += 1;
+
+      if (mailtrapSandboxInboxId) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : String(error);
+      const isRateLimited = errMsg.includes("429");
+
+      await supabase
+        .from("rm_notification_queue")
+        .update({
+          status: isRateLimited ? "queued" : "failed",
+          attempts: (notification.attempts ?? 0) + 1,
+          last_error: errMsg,
+        })
+        .eq("id", notification.id);
+
+      failed += 1;
+
+      if (isRateLimited) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+    }
+  }
+
+  return new Response(
+    JSON.stringify({ queued: queued?.length ?? 0, sent, failed }),
+    { headers: { "Content-Type": "application/json" } },
+  );
+});

@@ -41,6 +41,50 @@
     For more details:
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
+  <script src="https://js.stripe.com/v3/"></script>
+  <script>
+    window._roomlyEmbeddedCheckout = null;
+    window.roomlyMountStripeCheckout = async function(
+      element,
+      publishableKey,
+      stripeAccountId,
+      clientSecret,
+      onComplete,
+      onError
+    ) {
+      try {
+        if (window._roomlyEmbeddedCheckout) {
+          try { window._roomlyEmbeddedCheckout.destroy(); } catch (_) {}
+          window._roomlyEmbeddedCheckout = null;
+        }
+        if (typeof window.Stripe !== 'function') {
+          throw new Error('Stripe.js failed to load.');
+        }
+        const stripe = window.Stripe(
+          publishableKey,
+          stripeAccountId ? { stripeAccount: stripeAccountId } : undefined
+        );
+        const checkout = await stripe.initEmbeddedCheckout({
+          fetchClientSecret: () => Promise.resolve(clientSecret),
+          onComplete: () => {
+            if (typeof onComplete === 'function') onComplete();
+          },
+        });
+        window._roomlyEmbeddedCheckout = checkout;
+        checkout.mount(element);
+      } catch (err) {
+        if (typeof onError === 'function') {
+          onError(err && err.message ? err.message : String(err));
+        }
+      }
+    };
+    window.roomlyUnmountStripeCheckout = function() {
+      if (window._roomlyEmbeddedCheckout) {
+        try { window._roomlyEmbeddedCheckout.destroy(); } catch (_) {}
+        window._roomlyEmbeddedCheckout = null;
+      }
+    };
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>
