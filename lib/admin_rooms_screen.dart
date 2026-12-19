@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'admin_service.dart';
 import 'room_equipment_screen.dart';
+import 'roomly_customization.dart';
 
 class AdminRoomsScreen extends StatefulWidget {
   const AdminRoomsScreen({
@@ -131,7 +132,10 @@ class _AdminRoomsScreenState extends State<AdminRoomsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text('Rooms · ${widget.organizationName}'),
+        title: RmBrandTitle(
+          organizationId: widget.organizationId,
+          title: 'Rooms · ${widget.organizationName}',
+        ),
         actions: [
           IconButton(
             tooltip: 'Refresh rooms',

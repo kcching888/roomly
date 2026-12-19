@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'roomly_customization.dart';
+
 String _money(num cents) => NumberFormat.currency(
       locale: 'en_CA',
       symbol: 'CA\$',
@@ -327,7 +329,10 @@ class _AdminBookingDetailsScreenState
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Booking details'),
+        title: RmBrandTitle(
+          organizationId: widget.organizationId,
+          title: 'Booking details',
+        ),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),

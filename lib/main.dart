@@ -10,18 +10,18 @@ import 'package:flutter/widgets.dart' as widgets show Row;
 
 import 'package:go_router/go_router.dart';
 
-import 'organization_welcome.dart';
 import 'admin_rooms_screen.dart';
 import 'admin_calendar_screen.dart';
 import 'admin_booking_details_screen.dart';
 import 'organization_profile_screen.dart';
-import 'platform_organizations_screen.dart';
 import 'admin_members_screen.dart';
 
+import 'organization_welcome.dart';
 import 'membership_status.dart';
 import 'add_member_dialog.dart';
 import 'stripe_checkout_screen.dart';
-import 'roomly_logo.dart';
+import 'roomly_customization.dart';
+import 'platform_access_gate.dart';
 
 typedef Row = Map<String, dynamic>;
 
@@ -255,29 +255,138 @@ class _RoomlyAppState extends State<RoomlyApp> {
   ThemeMode _mode = ThemeMode.system;
 
   ThemeData _theme(Brightness brightness) {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF01696F),
-      brightness: brightness,
-    );
+  final scheme = ColorScheme.fromSeed(
+    seedColor: const Color(0xFF01696F),
+    brightness: brightness,
+  );
 
-    return ThemeData(
-      useMaterial3: true,
-      colorScheme: scheme,
-      scaffoldBackgroundColor: brightness == Brightness.light
-          ? const Color(0xFFF7F6F2)
-          : const Color(0xFF171614),
-      inputDecorationTheme: const InputDecorationTheme(
-        border: OutlineInputBorder(),
-        contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+  final baseTheme = ThemeData(
+    useMaterial3: true,
+    brightness: brightness,
+    colorScheme: scheme,
+  );
+
+  return baseTheme.copyWith(
+    scaffoldBackgroundColor: brightness == Brightness.light
+        ? const Color(0xFFF7F6F2)
+        : const Color(0xFF171614),
+
+    // Keep the base theme's light/dark text colors.
+    textTheme: baseTheme.textTheme.copyWith(
+      headlineSmall: baseTheme.textTheme.headlineSmall?.copyWith(
+        fontSize: 26,
+        height: 1.25,
+        fontWeight: FontWeight.w600,
       ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(minimumSize: const Size(44, 48)),
+      titleLarge: baseTheme.textTheme.titleLarge?.copyWith(
+        fontSize: 22,
+        height: 1.3,
+        fontWeight: FontWeight.w600,
       ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(minimumSize: const Size(44, 48)),
+      titleMedium: baseTheme.textTheme.titleMedium?.copyWith(
+        fontSize: 18,
+        height: 1.4,
+        fontWeight: FontWeight.w600,
       ),
-    );
-  }
+      titleSmall: baseTheme.textTheme.titleSmall?.copyWith(
+        fontSize: 16,
+        height: 1.4,
+        fontWeight: FontWeight.w600,
+      ),
+      bodyLarge: baseTheme.textTheme.bodyLarge?.copyWith(
+        fontSize: 18,
+        height: 1.5,
+      ),
+      bodyMedium: baseTheme.textTheme.bodyMedium?.copyWith(
+        fontSize: 16,
+        height: 1.5,
+      ),
+      bodySmall: baseTheme.textTheme.bodySmall?.copyWith(
+        fontSize: 14,
+        height: 1.45,
+      ),
+      labelLarge: baseTheme.textTheme.labelLarge?.copyWith(
+        fontSize: 16,
+        height: 1.25,
+        fontWeight: FontWeight.w600,
+      ),
+      labelMedium: baseTheme.textTheme.labelMedium?.copyWith(
+        fontSize: 14,
+        height: 1.3,
+      ),
+      labelSmall: baseTheme.textTheme.labelSmall?.copyWith(
+        fontSize: 12,
+        height: 1.3,
+      ),
+    ),
+
+    inputDecorationTheme: const InputDecorationTheme(
+      border: OutlineInputBorder(),
+      contentPadding: EdgeInsets.symmetric(
+        horizontal: 16,
+        vertical: 18,
+      ),
+      labelStyle: TextStyle(fontSize: 16),
+      floatingLabelStyle: TextStyle(fontSize: 16),
+      hintStyle: TextStyle(fontSize: 16),
+      helperStyle: TextStyle(
+        fontSize: 14,
+        height: 1.4,
+      ),
+      errorStyle: TextStyle(
+        fontSize: 14,
+        height: 1.4,
+      ),
+      helperMaxLines: 3,
+      errorMaxLines: 3,
+    ),
+
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        minimumSize: const Size(48, 52),
+        padding: const EdgeInsets.symmetric(
+          horizontal: 20,
+          vertical: 14,
+        ),
+        textStyle: const TextStyle(
+          fontSize: 16,
+          height: 1.25,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    ),
+
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(48, 52),
+        padding: const EdgeInsets.symmetric(
+          horizontal: 20,
+          vertical: 14,
+        ),
+        textStyle: const TextStyle(
+          fontSize: 16,
+          height: 1.25,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    ),
+
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 12,
+        ),
+        textStyle: const TextStyle(
+          fontSize: 16,
+          height: 1.25,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    ),
+  );
+}
 
   @override
   Widget build(BuildContext context) {
@@ -288,6 +397,9 @@ class _RoomlyAppState extends State<RoomlyApp> {
       darkTheme: _theme(Brightness.dark),
       themeMode: _mode,
       routerConfig: _router,
+      builder: (context, child) => RmPageShell(
+        child: child ?? const SizedBox.shrink(),
+),
     );
   }
 
@@ -347,7 +459,7 @@ class _RoomlyAppState extends State<RoomlyApp> {
       GoRoute(
         path: '/platform',
         builder: (context, state) {
-          return const PlatformOrganizationsScreen();
+          return const PlatformAccessGate();
         },
       ),
     ],
@@ -407,6 +519,7 @@ class _BookingHomeState extends State<BookingHome> {
   List<Row> _organizations = [];
   Row? _organization;
   Row? _signupContext;
+  Map<String, dynamic>? _publicBranding;
   String? _membershipNotice;
   int _loadRequest = 0;
   bool _requestingMembership = false;
@@ -446,66 +559,112 @@ class _BookingHomeState extends State<BookingHome> {
   }
 
   Future<void> _loadOrganizations() async {
-    final request = ++_loadRequest;
-    ++_organizationRequest;
+  final request = ++_loadRequest;
+  ++_organizationRequest;
+
+  setState(() {
+    _loadingOrganizations = true;
+    _error = null;
+    _membershipNotice = null;
+    _signupContext = null;
+    _organizations = [];
+    _organization = null;
+    _admin = false;
+    _tab = 0;
+    _results = null;
+    _searched = null;
+    _bookings = null;
+    _publicBranding = null;
+  });
+
+  try {
+    // Load public branding independently of registration availability.
+    final brandingResult = await db.rpc(
+      'rm_public_branding',
+      params: {
+        'p_slug': widget.organizationSlug,
+      },
+    );
+
+    if (!mounted || request != _loadRequest) return;
+
+    final branding = brandingResult == null
+        ? null
+        : Map<String, dynamic>.from(brandingResult as Map);
+
+    // An old booking slug can resolve to the current slug.
+    final canonicalSlug =
+        branding?['slug'] as String? ?? widget.organizationSlug;
+
     setState(() {
-      _loadingOrganizations = true;
-      _error = null;
-      _membershipNotice = null;
-      _signupContext = null;
-      _organizations = [];
-      _organization = null;
-      _admin = false;
-      _tab = 0;
-      _results = null;
-      _searched = null;
-      _bookings = null;
+      _publicBranding = branding;
     });
 
-    try {
-      final signupResult = await db.rpc(
-        'rm_get_signup_context',
-        params: {'p_slug': widget.organizationSlug},
+    // This remains null when registration is disabled.
+    final signupResult = await db.rpc(
+      'rm_get_signup_context',
+      params: {
+        'p_slug': canonicalSlug,
+      },
+    );
+
+    if (!mounted || request != _loadRequest) return;
+
+    setState(() {
+      _signupContext = signupResult == null
+          ? null
+          : Map<String, dynamic>.from(signupResult as Map);
+    });
+
+    // Preserve the existing membership-completion behavior.
+    if (db.auth.currentSession != null) {
+      final result = await db.rpc(
+        'rm_complete_signup_membership',
       );
-      if (!mounted || request != _loadRequest) return;
-      setState(() {
-        _signupContext = signupResult == null
-            ? null
-            : Map<String, dynamic>.from(signupResult as Map);
-      });
 
-      if (db.auth.currentSession != null) {
-        final result = await db.rpc('rm_complete_signup_membership');
-        if (!mounted || request != _loadRequest) return;
-        final notice = result as String?;
-        setState(() {
-          _membershipNotice =
-              notice == 'No organization membership was requested.'
-              ? null
-              : notice;
-        });
-      }
+      if (!mounted || request != _loadRequest) return;
 
-      final data = await db
-          .from('rm_organizations')
-          .select()
-          .eq('slug', widget.organizationSlug)
-          .limit(1);
-      if (!mounted || request != _loadRequest) return;
-      setState(() => _organizations = rows(data));
-      if (_organizations.isNotEmpty) {
-        await _selectOrganization(_organizations.first);
-      }
-      if (!mounted || request != _loadRequest) return;
-      setState(() => _loadingOrganizations = false);
-    } catch (error) {
-      if (!mounted || request != _loadRequest) return;
+      final notice = result as String?;
+
       setState(() {
-        _loadingOrganizations = false;
-        _error = readableError(error);
+        _membershipNotice =
+            notice == 'No organization membership was requested.'
+                ? null
+                : notice;
       });
     }
+
+    // Preserve the existing RLS-protected organization lookup.
+    final data = await db
+        .from('rm_organizations')
+        .select()
+        .eq('slug', canonicalSlug)
+        .limit(1);
+
+    if (!mounted || request != _loadRequest) return;
+
+    setState(() {
+      _organizations = rows(data);
+    });
+
+    if (_organizations.isNotEmpty) {
+      await _selectOrganization(_organizations.first);
+    }
+
+    if (!mounted || request != _loadRequest) return;
+
+    setState(() {
+      _loadingOrganizations = false;
+    });
+  } catch (error) {
+    if (!mounted || request != _loadRequest) return;
+
+    setState(() {
+      _loadingOrganizations = false;
+      _error = readableError(error);
+    });
   }
+}
 
   Future<void> _selectOrganization(Row organization) async {
     final request = ++_organizationRequest;
@@ -1261,60 +1420,93 @@ class _BookingHomeState extends State<BookingHome> {
   }
 
   Widget _roomCard(Row room, RoomSearch criteria) {
-    final approval = room['requires_approval'] == true;
+  final approval = room['requires_approval'] == true;
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              room['name'] as String,
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 8),
-            Text(room['location'] as String),
-            const SizedBox(height: 12),
-            Text(room['description'] as String),
-            const SizedBox(height: 16),
-            Text('Up to ${room['capacity']} guests'),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: (room['amenities'] as List)
-                  .map((item) => Chip(label: Text('$item')))
-                  .toList(),
-            ),
-            const SizedBox(height: 12),
-            Text('${money(room['hourly_rate_cents'] as num)} / hour'),
-            const SizedBox(height: 4),
-            Text(
-              '${money(criteria.estimate(room))} estimated room rental',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              approval
-                  ? 'Administrator approval required'
-                  : 'Instant confirmation',
-            ),
-            const SizedBox(height: 16),
-            OutlinedButton.icon(
-              onPressed: () => _chooseRoom(room, criteria),
-              icon: const Icon(Icons.arrow_forward),
-              label: Text(
-                db.auth.currentUser == null
-                    ? 'Sign in to choose'
-                    : 'Choose room',
-              ),
-            ),
-          ],
+  return Card(
+    clipBehavior: Clip.antiAlias,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        RmMediaImage(
+          organizationId: criteria.organizationId,
+          kind: 'room',
+          roomId: room['id'] as String,
+          height: 180,
+          width: double.infinity,
+          fit: BoxFit.cover,
+          fallback: Container(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            alignment: Alignment.center,
+            child: const Icon(Icons.meeting_room_outlined, size: 48),
+          ),
         ),
-      ),
-    );
-  }
+        Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                room['name'] as String,
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 8),
+              Text(
+  room['location'] as String,
+  style: Theme.of(context).textTheme.bodyMedium,
+),
+              const SizedBox(height: 12),
+              Text(
+  room['description'] as String,
+  style: Theme.of(context).textTheme.bodyLarge,
+),
+              const SizedBox(height: 16),
+             Text(
+  'Up to ${room['capacity']} guests',
+  style: Theme.of(context).textTheme.bodyMedium,
+),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: (room['amenities'] as List)
+                    .map(
+                      (item) => Chip(label: Text(item as String)),
+                    )
+                    .toList(),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                money(room['hourly_rate_cents'] as num),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                money(criteria.estimate(room)),
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                approval
+                    ? 'Administrator approval required'
+                    : 'Instant confirmation',
+              ),
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                onPressed: () => _chooseRoom(room, criteria),
+                icon: const Icon(Icons.arrow_forward),
+                label: Text(
+                  db.auth.currentUser == null
+                      ? 'Sign in to choose'
+                      : 'Choose room',
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
 
   List<Row> _bookingEquipment(Row booking) {
     final raw = booking['rm_booking_equipment'];
@@ -1354,7 +1546,7 @@ class _BookingHomeState extends State<BookingHome> {
         status.toUpperCase(),
         style: TextStyle(
           color: statusColor,
-          fontSize: 11,
+          fontSize: 13,
           fontWeight: FontWeight.w700,
         ),
       ),
@@ -1424,16 +1616,12 @@ class _BookingHomeState extends State<BookingHome> {
       children: [
         Text(
           booking['title'] as String,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 18, height: 1.35),
         ),
         const SizedBox(height: 3),
         Text(
           '$roomName · ${booking['attendees']} guests',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+          style: TextStyle(fontSize: 16, height: 1.45, color: scheme.onSurfaceVariant),
         ),
         if (equipment.isNotEmpty) ...[
           const SizedBox(height: 2),
@@ -1453,14 +1641,12 @@ class _BookingHomeState extends State<BookingHome> {
       children: [
         Text(
           '${bookingTime(start, _zone)} – ${endTime(end, _zone)}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 12),
+          style: const TextStyle(fontSize: 16, height: 1.45),
         ),
         const SizedBox(height: 3),
         Text(
           '${money(booking['quoted_total_cents'] as num)} quoted',
-          style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+          style: TextStyle(fontSize: 16, height: 1.45, color: scheme.onSurfaceVariant),
         ),
       ],
     );
@@ -1505,17 +1691,15 @@ class _BookingHomeState extends State<BookingHome> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              widgets.Row(
-                children: [
-                  Expanded(child: identity),
-                  const SizedBox(width: 8),
-                  statusBadge,
-                ],
-              ),
-              const SizedBox(height: 6),
+              identity,
+              const SizedBox(height: 10),
+              statusBadge,
+              const SizedBox(height: 12),
               schedule,
-              if (canManage)
+              if (canManage) ...[
+                const SizedBox(height: 12),
                 Align(alignment: Alignment.centerRight, child: actions),
+              ],
             ],
           );
         },
@@ -1771,6 +1955,7 @@ class _BookingHomeState extends State<BookingHome> {
   @override
   Widget build(BuildContext context) {
     final desktop = MediaQuery.sizeOf(context).width >= 1000;
+    final mobile = MediaQuery.sizeOf(context).width < 600;
 
     final destinations = [
       const NavigationDestination(
@@ -1853,14 +2038,17 @@ class _BookingHomeState extends State<BookingHome> {
             ),
           );
 
+    // Welcome screen for signed-out visitors.
     if (!_loadingOrganizations &&
         _organization == null &&
         db.auth.currentUser == null &&
-        _signupContext != null) {
+        _publicBranding != null) {
       return OrganizationWelcome(
+        organizationId: _publicBranding!['organization_id'] as String?,
         organizationName:
-            _signupContext!['organization_name'] as String? ??
-            'your community',
+            _publicBranding!['organization_name'] as String? ??
+            'your organization',
+        showCreateAccount: _signupContext != null,
         onSignIn: () => _authenticate(),
         onCreateAccount: () => _authenticate(register: true),
         onRetry: () => _loadOrganizations(),
@@ -1873,7 +2061,12 @@ class _BookingHomeState extends State<BookingHome> {
       final signedIn = db.auth.currentUser != null;
 
       return Scaffold(
-        appBar: AppBar(title: const RoomlyLogo()),
+        appBar: AppBar(
+        toolbarHeight: 104,
+        title: RmBrandTitle(
+          organizationId: _signupContext?['organization_id'] as String?,
+        ),
+      ),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -1980,10 +2173,7 @@ class _BookingHomeState extends State<BookingHome> {
         ),
       );
     }
-    return Scaffold(
-      appBar: AppBar(
-        title: const RoomlyLogo(),
-        actions: [
+    final headerActions = <Widget>[
           if (db.auth.currentUser != null)
             FutureBuilder<bool>(
               future: db.rpc('rm_is_system_admin'),
@@ -2057,7 +2247,30 @@ class _BookingHomeState extends State<BookingHome> {
               child: const Text('Sign out'),
             ),
           const SizedBox(width: 8),
-        ],
+
+    ];
+
+    return Scaffold(
+      appBar: AppBar(
+        toolbarHeight: mobile ? 68 : 104,
+        titleSpacing: 16,
+        title: RmBrandTitle(
+          organizationId: _organization?['id'] as String?,
+        ),
+        actions: mobile ? null : headerActions,
+        bottom: mobile
+            ? PreferredSize(
+                preferredSize: const Size.fromHeight(56),
+                child: SizedBox(
+                  height: 56,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: widgets.Row(children: headerActions),
+                  ),
+                ),
+              )
+            : null,
       ),
       body: widgets.Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'roomly_customization.dart';
+import 'canadian_time_zone_field.dart';
+
 class OrganizationProfileScreen extends StatefulWidget {
   const OrganizationProfileScreen({
     super.key,
@@ -695,7 +698,10 @@ class _OrganizationProfileScreenState
       canPop: !_saving,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Organization profile'),
+          title: RmBrandTitle(
+            organizationId: widget.organizationId,
+            title: 'Organization profile',
+          ),
         ),
         body: _loading
             ? const Center(
@@ -786,14 +792,13 @@ class _OrganizationProfileScreenState
                                 lines: 3,
                               ),
 
-                              InputDecorator(
-                                decoration: const InputDecoration(
-                                  labelText: 'Timezone',
-                                  border: OutlineInputBorder(),
-                                  helperText:
-                                      'Read-only in this version.',
-                                ),
-                                child: Text(_timezone),
+                              CanadianTimeZoneField(
+                                value: _timezone,
+                                enabled: false,
+                                onChanged: (_) {},
+                                helperText:
+                                    'Managed by the platform administrator. '
+                                    'Existing bookings keep their stored timestamps.',
                               ),
                               const SizedBox(height: 20),
 
@@ -809,26 +814,51 @@ class _OrganizationProfileScreenState
                                 const SizedBox(height: 16),
                               ],
 
-                              FilledButton.icon(
-                                onPressed:
-                                    _saving ? null : _saveProfile,
-                                icon: _saving
-                                    ? const SizedBox(
-                                        width: 18,
-                                        height: 18,
-                                        child:
-                                            CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
-                                      )
-                                    : const Icon(
-                                        Icons.save_outlined,
-                                      ),
-                                label: Text(
-                                  _saving
-                                      ? 'Saving…'
-                                      : 'Save profile',
-                                ),
+                              Wrap(
+                                spacing: 12,
+                                runSpacing: 12,
+                                children: [
+                                  OutlinedButton.icon(
+                                    onPressed: _saving
+                                        ? null
+                                        : () {
+                                            Navigator.of(context).push<void>(
+                                              MaterialPageRoute<void>(
+                                                builder: (_) =>
+                                                    RmOrganizationMediaScreen(
+                                                  organizationId:
+                                                      widget.organizationId,
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                    icon: const Icon(
+                                      Icons.photo_library_outlined,
+                                    ),
+                                    label: const Text('Photos and branding'),
+                                  ),
+                                  FilledButton.icon(
+                                    onPressed:
+                                        _saving ? null : _saveProfile,
+                                    icon: _saving
+                                        ? const SizedBox(
+                                            width: 18,
+                                            height: 18,
+                                            child:
+                                                CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(
+                                            Icons.save_outlined,
+                                          ),
+                                    label: Text(
+                                      _saving
+                                          ? 'Saving…'
+                                          : 'Save profile',
+                                    ),
+                                  ),
+                                ],
                               ),
                               _stripeSection(),
                             ],
