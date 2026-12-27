@@ -44,10 +44,21 @@ class _AdminMonthCalendarScreenState extends State<AdminMonthCalendarScreen> {
   Map<String, Map<String, dynamic>> _days = {};
 
   bool _loading = true;
+  bool _sundayFirst = true;
   String? _error;
   int _requestId = 0;
 
-  static const _weekdays = [
+  static const _weekdaysSundayFirst = [
+    'Sun',
+    'Mon',
+    'Tue',
+    'Wed',
+    'Thu',
+    'Fri',
+    'Sat',
+  ];
+
+  static const _weekdaysMondayFirst = [
     'Mon',
     'Tue',
     'Wed',
@@ -403,8 +414,12 @@ class _AdminMonthCalendarScreenState extends State<AdminMonthCalendarScreen> {
       0,
     ).day;
 
-    // Monday is column zero.
-    final leadingDays = _month.weekday - 1;
+    final leadingDays = _sundayFirst
+        ? _month.weekday % 7
+        : _month.weekday - 1;
+    final weekdays = _sundayFirst
+        ? _weekdaysSundayFirst
+        : _weekdaysMondayFirst;
 
     final occupiedCells = leadingDays + daysInMonth;
     final cellCount = ((occupiedCells + 6) ~/ 7) * 7;
@@ -416,7 +431,7 @@ class _AdminMonthCalendarScreenState extends State<AdminMonthCalendarScreen> {
         return Column(
           children: [
             Row(
-              children: _weekdays.map((name) {
+              children: weekdays.map((name) {
                 return Expanded(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
@@ -515,6 +530,23 @@ class _AdminMonthCalendarScreenState extends State<AdminMonthCalendarScreen> {
                 TextButton(
                   onPressed: _showThisMonth,
                   child: const Text('This month'),
+                ),
+                const SizedBox(width: 8),
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment<bool>(
+                      value: true,
+                      label: Text('Sun first'),
+                    ),
+                    ButtonSegment<bool>(
+                      value: false,
+                      label: Text('Mon first'),
+                    ),
+                  ],
+                  selected: {_sundayFirst},
+                  onSelectionChanged: (selection) {
+                    setState(() => _sundayFirst = selection.first);
+                  },
                 ),
               ],
             ),
