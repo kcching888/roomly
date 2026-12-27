@@ -31,14 +31,16 @@ class _AdminCreateBookingScreenState
   final _titleController = TextEditingController();
   final _customerSearchController = TextEditingController();
 
-String? _selectedCustomerId;
-String? _selectedCustomerEmail;
+  String? _selectedCustomerId;
+  String? _selectedCustomerEmail;
+  String _selectedCustomerType = 'internal';
+  bool _selectedCustomerFeeWaived = false;
 
-List<Map<String, dynamic>> _customerResults = [];
+  List<Map<String, dynamic>> _customerResults = [];
 
-bool _searchingCustomers = false;
-String? _customerSearchError;
-int _customerSearchRequest = 0;
+  bool _searchingCustomers = false;
+  String? _customerSearchError;
+  int _customerSearchRequest = 0;
 
   final _attendeesController = TextEditingController(text: '2');
 
@@ -67,7 +69,23 @@ int _customerSearchRequest = 0;
     return (hourlyRateCents * seconds / 3600).ceil();
   }
 
+  bool _isMandatoryForSelectedCustomer(Map<String, dynamic> item) {
+    if (_selectedCustomerType == 'external') {
+      return item['mandatory_for_external'] == true;
+    }
+    return item['mandatory_for_internal'] == true;
+  }
+
+  void _syncMandatoryEquipment() {
+    for (final item in _equipmentOptions) {
+      if (_isMandatoryForSelectedCustomer(item)) {
+        _selectedEquipment.add(item['id'] as String);
+      }
+    }
+  }
+
   int get _equipmentEstimate {
+    if (_selectedCustomerFeeWaived) return 0;
     return _equipmentOptions
         .where((item) => _selectedEquipment.contains(item['id']))
         .fold(
@@ -106,6 +124,7 @@ int _customerSearchRequest = 0;
 
       setState(() {
         _equipmentOptions = options;
+        _syncMandatoryEquipment();
         _loadingEquipment = false;
       });
     } catch (_) {
@@ -186,199 +205,208 @@ int _customerSearchRequest = 0;
     });
   }
 
-void _customerSearchChanged(String value) {
-  // Invalidate any response from an earlier search.
-  _customerSearchRequest++;
+  void _customerSearchChanged(String value) {
+    _customerSearchRequest++;
 
-  setState(() {
-    _selectedCustomerId = null;
-    _selectedCustomerEmail = null;
-    _customerResults = [];
-    _customerSearchError = null;
-    _searchingCustomers = false;
-  });
-}
-
-Future<void> _searchCustomers() async {
-  final search = _customerSearchController.text.trim();
-
-  if (search.length < 2) {
     setState(() {
-      _customerSearchError =
-          'Enter at least two characters of an email address.';
+      _selectedCustomerId = null;
+      _selectedCustomerEmail = null;
+      _selectedCustomerType = 'internal';
+      _selectedCustomerFeeWaived = false;
+      _customerResults = [];
+      _customerSearchError = null;
+      _searchingCustomers = false;
+    });
+  }
+
+  Future<void> _searchCustomers() async {
+    final search = _customerSearchController.text.trim();
+
+    if (search.length < 2) {
+      setState(() {
+        _customerSearchError =
+            'Enter at least two characters of a name or email address.';
+        _customerResults = [];
+      });
+      return;
+    }
+
+    final request = ++_customerSearchRequest;
+
+    setState(() {
+      _searchingCustomers = true;
+      _customerSearchError = null;
       _customerResults = [];
     });
-    return;
+
+    try {
+      final results = await _adminService.searchCustomers(
+        organizationId: widget.organizationId,
+        search: search,
+      );
+
+      if (!mounted || request != _customerSearchRequest) return;
+
+      setState(() {
+        _customerResults = results;
+        _searchingCustomers = false;
+
+        if (results.isEmpty) {
+          _customerSearchError = 'No matching customer accounts found.';
+        }
+      });
+    } catch (error) {
+      if (!mounted || request != _customerSearchRequest) return;
+
+      setState(() {
+        _searchingCustomers = false;
+        _customerSearchError = error is PostgrestException
+            ? error.message
+            : error.toString();
+      });
+    }
   }
 
-  final request = ++_customerSearchRequest;
+  void _selectCustomer(Map<String, dynamic> customer) {
+    _customerSearchRequest++;
 
-  setState(() {
-    _searchingCustomers = true;
-    _customerSearchError = null;
-    _customerResults = [];
-  });
-
-  try {
-    final results = await _adminService.searchCustomers(
-      organizationId: widget.organizationId,
-      search: search,
-    );
-
-    if (!mounted || request != _customerSearchRequest) return;
+    final email = customer['email'] as String;
+    final customerType = (customer['customer_type'] as String?) ?? 'internal';
+    final feeWaived = customer['fee_waived'] == true;
 
     setState(() {
-      _customerResults = results;
+      _selectedCustomerId = customer['user_id'] as String;
+      _selectedCustomerEmail = email;
+      _selectedCustomerType = customerType;
+      _selectedCustomerFeeWaived = feeWaived;
+      _customerSearchController.text = email;
+      _customerResults = [];
+      _customerSearchError = null;
       _searchingCustomers = false;
-
-      if (results.isEmpty) {
-        _customerSearchError =
-            'No matching organization members found.';
-      }
+      _error = null;
+      _syncMandatoryEquipment();
     });
-  } catch (error) {
-    if (!mounted || request != _customerSearchRequest) return;
 
-    setState(() {
-      _searchingCustomers = false;
-      _customerSearchError = error is PostgrestException
-          ? error.message
-          : error.toString();
-    });
+    FocusScope.of(context).unfocus();
   }
-}
 
-void _selectCustomer(Map<String, dynamic> customer) {
-  _customerSearchRequest++;
+  Widget _customerPicker() {
+    final scheme = Theme.of(context).colorScheme;
 
-  final email = customer['email'] as String;
-
-  setState(() {
-    _selectedCustomerId = customer['user_id'] as String;
-    _selectedCustomerEmail = email;
-    _customerSearchController.text = email;
-    _customerResults = [];
-    _customerSearchError = null;
-    _searchingCustomers = false;
-    _error = null;
-  });
-
-  FocusScope.of(context).unfocus();
-}
-
-Widget _customerPicker() {
-  final scheme = Theme.of(context).colorScheme;
-
-  return Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      TextField(
-        controller: _customerSearchController,
-        enabled: !_saving,
-        keyboardType: TextInputType.emailAddress,
-        textInputAction: TextInputAction.search,
-        onChanged: _customerSearchChanged,
-        onSubmitted: (_) {
-          if (!_saving && !_searchingCustomers) {
-            _searchCustomers();
-          }
-        },
-        decoration: InputDecoration(
-          labelText: 'Customer',
-          hintText: 'Search by email',
-          helperText:
-              'Search, then select an organization member below.',
-          border: const OutlineInputBorder(),
-          suffixIcon: _searchingCustomers
-              ? const Padding(
-                  padding: EdgeInsets.all(14),
-                  child: SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          controller: _customerSearchController,
+          enabled: !_saving,
+          keyboardType: TextInputType.emailAddress,
+          textInputAction: TextInputAction.search,
+          onChanged: _customerSearchChanged,
+          onSubmitted: (_) {
+            if (!_saving && !_searchingCustomers) {
+              _searchCustomers();
+            }
+          },
+          decoration: InputDecoration(
+            labelText: 'Customer',
+            hintText: 'Search by name or email',
+            helperText:
+                'Search internal customers (or external customers if external bookings are enabled).',
+            border: const OutlineInputBorder(),
+            suffixIcon: _searchingCustomers
+                ? const Padding(
+                    padding: EdgeInsets.all(14),
+                    child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                      ),
                     ),
+                  )
+                : IconButton(
+                    tooltip: 'Search customers',
+                    onPressed: _saving ? null : _searchCustomers,
+                    icon: const Icon(Icons.search),
                   ),
-                )
-              : IconButton(
-                  tooltip: 'Search customers',
-                  onPressed: _saving ? null : _searchCustomers,
-                  icon: const Icon(Icons.search),
-                ),
-        ),
-      ),
-
-      if (_customerSearchError != null) ...[
-        const SizedBox(height: 8),
-        Text(
-          _customerSearchError!,
-          style: TextStyle(color: scheme.error),
-        ),
-      ],
-
-      if (_customerResults.isNotEmpty) ...[
-        const SizedBox(height: 8),
-        Container(
-          constraints: const BoxConstraints(maxHeight: 220),
-          decoration: BoxDecoration(
-            border: Border.all(
-              color: scheme.outlineVariant,
-            ),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: ListView.separated(
-            shrinkWrap: true,
-            itemCount: _customerResults.length,
-            separatorBuilder: (_, __) =>
-                const Divider(height: 1),
-            itemBuilder: (context, index) {
-              final customer = _customerResults[index];
-
-              return ListTile(
-                dense: true,
-                enabled: !_saving,
-                leading: const Icon(Icons.person_outline),
-                title: Text(
-                  customer['email'] as String,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: _saving
-                    ? null
-                    : () => _selectCustomer(customer),
-              );
-            },
           ),
         ),
-      ],
-
-      if (_selectedCustomerId != null) ...[
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Icon(
-              Icons.check_circle_outline,
-              size: 18,
-              color: scheme.primary,
+        if (_customerSearchError != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            _customerSearchError!,
+            style: TextStyle(color: scheme.error),
+          ),
+        ],
+        if (_customerResults.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Container(
+            constraints: const BoxConstraints(maxHeight: 220),
+            decoration: BoxDecoration(
+              border: Border.all(
+                color: scheme.outlineVariant,
+              ),
+              borderRadius: BorderRadius.circular(8),
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'Selected: $_selectedCustomerEmail',
-                style: TextStyle(
-                  color: scheme.primary,
-                  fontWeight: FontWeight.w500,
+            child: ListView.separated(
+              shrinkWrap: true,
+              itemCount: _customerResults.length,
+              separatorBuilder: (_, _) => const Divider(height: 1),
+              itemBuilder: (context, index) {
+                final customer = _customerResults[index];
+                final type = (customer['customer_type'] as String?) ?? 'internal';
+                final waived = customer['fee_waived'] == true;
+                final fullName = ((customer['full_name'] as String?) ?? '').trim();
+                final subtitleParts = [
+                  if (fullName.isNotEmpty) fullName,
+                  type == 'external' ? 'External' : 'Internal',
+                  if (waived) 'Fees waived',
+                ];
+
+                return ListTile(
+                  dense: true,
+                  enabled: !_saving,
+                  leading: const Icon(Icons.person_outline),
+                  title: Text(
+                    customer['email'] as String,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(subtitleParts.join(' · ')),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _saving ? null : () => _selectCustomer(customer),
+                );
+              },
+            ),
+          ),
+        ],
+        if (_selectedCustomerId != null) ...[
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Icon(
+                Icons.check_circle_outline,
+                size: 18,
+                color: scheme.primary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Selected: $_selectedCustomerEmail '
+                  '(${_selectedCustomerType == 'external' ? 'External' : 'Internal'}'
+                  '${_selectedCustomerFeeWaived ? ' · Fees waived' : ''})',
+                  style: TextStyle(
+                    color: scheme.primary,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
-            ),
-          ],
-        ),
+            ],
+          ),
+        ],
       ],
-    ],
-  );
-}
-
+    );
+  }
 
   Future<void> _createBooking() async {
     final title = _titleController.text.trim();
@@ -390,12 +418,12 @@ Widget _customerPicker() {
       return;
     }
 
-   if (customerId == null || customerId.isEmpty) {
-  setState(() {
-    _error = 'Search for and select a customer first.';
-  });
-  return;
-}
+    if (customerId == null || customerId.isEmpty) {
+      setState(() {
+        _error = 'Search for and select a customer first.';
+      });
+      return;
+    }
 
     if (attendees == null || attendees < 1) {
       setState(() => _error = 'Enter a valid attendee count.');
@@ -439,7 +467,7 @@ Widget _customerPicker() {
 
       setState(() {
         _saving = false;
-        _error = error.toString();
+        _error = error is PostgrestException ? error.message : error.toString();
       });
     }
   }
@@ -462,16 +490,15 @@ Widget _customerPicker() {
               labelText: 'Room',
               border: OutlineInputBorder(),
             ),
-       items: widget.rooms.map((room) {
-  final roomId = (room['room_id'] ?? room['id']) as String;
-  final roomName =
-      (room['room_name'] ?? room['name']) as String;
+            items: widget.rooms.map((room) {
+              final roomId = (room['room_id'] ?? room['id']) as String;
+              final roomName = (room['room_name'] ?? room['name']) as String;
 
-  return DropdownMenuItem<String>(
-    value: roomId,
-    child: Text(roomName),
-  );
-}).toList(),
+              return DropdownMenuItem<String>(
+                value: roomId,
+                child: Text(roomName),
+              );
+            }).toList(),
             onChanged: (value) {
               if (value != null && value != _selectedRoomId) {
                 setState(() {
@@ -491,7 +518,7 @@ Widget _customerPicker() {
             ),
           ),
           const SizedBox(height: 16),
-        _customerPicker(),
+          _customerPicker(),
           const SizedBox(height: 16),
           TextField(
             controller: _attendeesController,
@@ -553,26 +580,35 @@ Widget _customerPicker() {
             )
           else ...[
             for (final item in _equipmentOptions)
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                controlAffinity: ListTileControlAffinity.leading,
-                value: _selectedEquipment.contains(item['id']),
-                onChanged: _saving
-                    ? null
-                    : (checked) {
-                        setState(() {
-                          if (checked == true) {
-                            _selectedEquipment.add(item['id'] as String);
-                          } else {
-                            _selectedEquipment.remove(item['id']);
-                          }
-                        });
-                      },
-                title: Text(item['name'] as String),
-                subtitle: Text(
-                  '${_money(item['hourly_rate_cents'] as num)} / hour · '
-                  '${_money(_estimateRate(item['hourly_rate_cents'] as num))} estimated',
-                ),
+              Builder(
+                builder: (context) {
+                  final mandatory = _isMandatoryForSelectedCustomer(item);
+                  return CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: mandatory || _selectedEquipment.contains(item['id']),
+                    onChanged: (_saving || mandatory)
+                        ? null
+                        : (checked) {
+                            setState(() {
+                              if (checked == true) {
+                                _selectedEquipment.add(item['id'] as String);
+                              } else {
+                                _selectedEquipment.remove(item['id']);
+                              }
+                            });
+                          },
+                    title: Text(
+                      '${item['name']}${mandatory ? ' (Mandatory)' : ''}',
+                    ),
+                    subtitle: Text(
+                      _selectedCustomerFeeWaived
+                          ? 'CA\$0.00 (Customer fees waived)'
+                          : '${_money(item['hourly_rate_cents'] as num)} / hour · '
+                            '${_money(_estimateRate(item['hourly_rate_cents'] as num))} estimated',
+                    ),
+                  );
+                },
               ),
             if (_selectedEquipment.isNotEmpty)
               Padding(

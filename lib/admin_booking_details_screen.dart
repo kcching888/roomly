@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'admin_service.dart';
 import 'roomly_customization.dart';
 
 String _money(num cents) => NumberFormat.currency(
@@ -28,15 +29,19 @@ class AdminBookingDetailsScreen extends StatefulWidget {
 
 class _AdminBookingDetailsScreenState
     extends State<AdminBookingDetailsScreen> {
+  late final AdminService _adminService;
   late final TextEditingController _titleController;
   late final TextEditingController _attendeesController;
+  final _overrideSubtotalController = TextEditingController();
+  final _priceNoteController = TextEditingController();
 
   late String _selectedRoomId;
   late String _selectedStatus;
   late DateTime _startsAt;
   late DateTime _endsAt;
-  late bool _isPaid;
+  bool _isPaid = false;
 
+  Map<String, dynamic>? _liveBooking;
   List<Map<String, dynamic>> _equipmentOptions = [];
   Set<String> _selectedEquipment = {};
   Set<String> _originalEquipment = {};
@@ -46,6 +51,7 @@ class _AdminBookingDetailsScreenState
   SupabaseClient get _db => Supabase.instance.client;
 
   bool _saving = false;
+  bool _overridingCharge = false;
   bool _refunding = false;
   String? _error;
 
@@ -53,6 +59,7 @@ class _AdminBookingDetailsScreenState
   void initState() {
     super.initState();
 
+    _adminService = AdminService(_db);
     final booking = widget.booking;
     _isPaid = booking['payment_status'] == 'paid';
 
@@ -73,7 +80,42 @@ class _AdminBookingDetailsScreenState
         DateTime.parse(booking['booking_ends_at'] as String).toLocal();
 
     _originalRoomId = _selectedRoomId;
-    _loadEquipment(initial: true);
+    _loadInitial();
+  }
+
+  Future<void> _loadInitial() async {
+    await Future.wait([
+      _loadBookingRecord(),
+      _loadEquipment(initial: true),
+    ]);
+  }
+
+  Future<void> _loadBookingRecord() async {
+    try {
+      final data = await _db
+          .from('rm_bookings')
+          .select()
+          .eq('id', widget.booking['booking_id'] as String)
+          .single();
+
+      if (!mounted) return;
+      final row = Map<String, dynamic>.from(data);
+      final overrideCents = row['admin_override_subtotal_cents'] as num?;
+      final currentSubtotal =
+          (overrideCents ?? (row['subtotal_cents'] as num?) ?? 0).toInt();
+
+      setState(() {
+        _liveBooking = row;
+        _isPaid = row['payment_status'] == 'paid';
+        _selectedStatus = (row['status'] as String?) ?? _selectedStatus;
+        _overrideSubtotalController.text =
+            (currentSubtotal / 100).toStringAsFixed(2);
+        _priceNoteController.text =
+            (row['admin_price_note'] as String?) ?? '';
+      });
+    } catch (_) {
+      // Non-fatal: falls back to widget.booking fields.
+    }
   }
 
   Future<void> _loadEquipment({bool initial = false}) async {
@@ -129,6 +171,8 @@ class _AdminBookingDetailsScreenState
   void dispose() {
     _titleController.dispose();
     _attendeesController.dispose();
+    _overrideSubtotalController.dispose();
+    _priceNoteController.dispose();
     super.dispose();
   }
 
@@ -192,16 +236,94 @@ class _AdminBookingDetailsScreenState
     });
   }
 
+  Future<void> _applyChargeOverride({
+    bool clearOverride = false,
+    bool approve = false,
+    int? explicitCents,
+  }) async {
+    if (_overridingCharge || _saving || _refunding || _isPaid) return;
+
+    int? targetCents = explicitCents;
+    if (!clearOverride && targetCents == null) {
+      final parsed = double.tryParse(_overrideSubtotalController.text.trim());
+      if (parsed == null || parsed < 0 || parsed > 1000000) {
+        setState(() {
+          _error = 'Enter a valid pre-tax charge of CA\$0.00 or more.';
+        });
+        return;
+      }
+      targetCents = (parsed * 100).round();
+    }
+
+    setState(() {
+      _overridingCharge = true;
+      _error = null;
+    });
+
+    try {
+      final bookingId = widget.booking['booking_id'] as String;
+      final updated = await _adminService.overrideBookingCharge(
+        bookingId: bookingId,
+        overrideSubtotalCents: targetCents,
+        priceNote: _priceNoteController.text.trim(),
+        clearOverride: clearOverride,
+        approve: approve,
+      );
+
+      if (!mounted) return;
+
+      final newTotal = (updated['quoted_total_cents'] as num?) ?? 0;
+
+      if (approve) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Booking approved with final total ${_money(newTotal)}.',
+            ),
+          ),
+        );
+        Navigator.pop(context, true);
+        return;
+      }
+
+      setState(() {
+        _overridingCharge = false;
+      });
+      await _loadBookingRecord();
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            clearOverride
+                ? 'Charge reset to calculated total (${_money(newTotal)}).'
+                : 'Final charge updated to ${_money(newTotal)} (including applicable taxes).',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _overridingCharge = false;
+        _error = error is PostgrestException ? error.message : error.toString();
+      });
+    }
+  }
+
   Future<void> _refundBooking() async {
     if (_refunding || _saving) return;
+
+    final totalCents =
+        (_liveBooking?['quoted_total_cents'] as num?) ??
+        (widget.booking['quoted_total_cents'] as num?) ??
+        0;
 
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Refund & cancel booking?'),
         content: Text(
-          'Issue a full Stripe refund of '
-          '${_money((widget.booking['quoted_total_cents'] as num?) ?? 0)} '
+          'Issue a full Stripe refund of ${_money(totalCents)} '
           'and cancel this booking?',
         ),
         actions: [
@@ -297,18 +419,15 @@ class _AdminBookingDetailsScreenState
         },
       );
 
-      final saved = await _db
-          .from('rm_bookings')
-          .select('quoted_total_cents')
-          .eq('id', bookingId)
-          .single();
+      final saved =
+          await _adminService.recalculateBookingDynamicTotals(bookingId);
 
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Booking updated. New total '
+            'Booking updated. Final total '
             '${_money(saved['quoted_total_cents'] as num)}.',
           ),
         ),
@@ -320,9 +439,158 @@ class _AdminBookingDetailsScreenState
 
       setState(() {
         _saving = false;
-        _error = error.toString();
+        _error = error is PostgrestException ? error.message : error.toString();
       });
     }
+  }
+
+  Widget _chargeOverrideCard() {
+    final row = _liveBooking;
+    if (row == null) return const SizedBox.shrink();
+
+    final origSubtotal =
+        (row['original_subtotal_cents'] as num?) ??
+        (row['subtotal_cents'] as num?) ??
+        0;
+    final subtotal = (row['subtotal_cents'] as num?) ?? 0;
+    final tax = (row['tax_cents'] as num?) ?? 0;
+    final pst = (row['pst_cents'] as num?) ?? 0;
+    final total = (row['quoted_total_cents'] as num?) ?? 0;
+    final hasOverride = row['admin_override_subtotal_cents'] != null;
+    final customerType = (row['booking_customer_type'] as String?) ?? 'internal';
+    final feeWaived = row['fee_waived'] == true;
+    final termsAccepted = row['terms_accepted_at'] as String?;
+    final isPending = row['status'] == 'pending';
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 16),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Final Charge & Approval',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    Chip(
+                      label: Text(
+                        customerType == 'external'
+                            ? 'External customer'
+                            : 'Internal customer',
+                      ),
+                    ),
+                    if (feeWaived) const Chip(label: Text('Member fee waived')),
+                    if (hasOverride) const Chip(label: Text('Admin adjusted')),
+                  ],
+                ),
+              ],
+            ),
+            if (termsAccepted != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Terms & Conditions agreed: '
+                '${DateFormat.yMMMd().add_jm().format(DateTime.parse(termsAccepted).toLocal())}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+            const SizedBox(height: 12),
+            Text('System-calculated pre-tax subtotal: ${_money(origSubtotal)}'),
+            Text('Current pre-tax subtotal: ${_money(subtotal)}'),
+            if (tax > 0 || pst > 0)
+              Text('Taxes: ${_money(tax + pst)}'),
+            Text(
+              'Final total: ${_money(total)}',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            if (!_isPaid) ...[
+              const Divider(height: 24),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _overrideSubtotalController,
+                      enabled: !_overridingCharge && !_saving,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Override pre-tax charge (CAD)',
+                        prefixText: 'CA\$ ',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  OutlinedButton(
+                    onPressed: (_overridingCharge || _saving)
+                        ? null
+                        : () {
+                            _overrideSubtotalController.text = '0.00';
+                            if (_priceNoteController.text.trim().isEmpty) {
+                              _priceNoteController.text = 'Fee waived by admin';
+                            }
+                            _applyChargeOverride(explicitCents: 0);
+                          },
+                    child: const Text('Waive (CA\$0)'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _priceNoteController,
+                enabled: !_overridingCharge && !_saving,
+                maxLength: 160,
+                decoration: const InputDecoration(
+                  labelText: 'Charge adjustment note (optional)',
+                  hintText:
+                      'Shown on customer invoice/email (e.g. Community partner 50% discount)',
+                  counterText: '',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: (_overridingCharge || _saving)
+                        ? null
+                        : () => _applyChargeOverride(),
+                    icon: const Icon(Icons.price_change_outlined),
+                    label: Text(
+                      _overridingCharge ? 'Updating…' : 'Update final charge',
+                    ),
+                  ),
+                  if (isPending)
+                    FilledButton.icon(
+                      onPressed: (_overridingCharge || _saving)
+                          ? null
+                          : () => _applyChargeOverride(approve: true),
+                      icon: const Icon(Icons.check_circle_outline),
+                      label: const Text('Apply charge & Approve booking'),
+                    ),
+                  if (hasOverride)
+                    TextButton(
+                      onPressed: (_overridingCharge || _saving)
+                          ? null
+                          : () => _applyChargeOverride(clearOverride: true),
+                      child: const Text('Reset to calculated rate'),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -346,12 +614,12 @@ class _AdminBookingDetailsScreenState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Paid booking (${_money((widget.booking['quoted_total_cents'] as num?) ?? 0)})',
+                      'Paid booking (${_money((_liveBooking?['quoted_total_cents'] as num?) ?? (widget.booking['quoted_total_cents'] as num?) ?? 0)})',
                       style: Theme.of(context).textTheme.titleSmall,
                     ),
                     const SizedBox(height: 4),
                     const Text(
-                      'Room, time, and equipment cannot be modified on a paid '
+                      'Room, time, equipment, and final charge cannot be modified on a paid '
                       'booking. Issue a refund to cancel and rebook.',
                     ),
                   ],
@@ -360,6 +628,7 @@ class _AdminBookingDetailsScreenState
             ),
             const SizedBox(height: 16),
           ],
+          _chargeOverrideCard(),
           DropdownButtonFormField<String>(
             initialValue: _selectedRoomId,
             decoration: const InputDecoration(
@@ -481,8 +750,8 @@ class _AdminBookingDetailsScreenState
               ),
           const SizedBox(height: 4),
           const Text(
-            'Totals are recalculated when you save. Items already on the '
-            'booking keep the price they were booked at.',
+            'Totals are recalculated using the room\'s day/hour rate schedule '
+            'and any active admin charge override when you save.',
           ),
           const SizedBox(height: 16),
           DropdownButtonFormField<String>(
@@ -518,7 +787,8 @@ class _AdminBookingDetailsScreenState
           ],
           const SizedBox(height: 24),
           FilledButton.icon(
-            onPressed: (_saving || _refunding) ? null : _saveChanges,
+            onPressed:
+                (_saving || _refunding || _overridingCharge) ? null : _saveChanges,
             icon: _saving
                 ? const SizedBox(
                     width: 18,
@@ -526,7 +796,7 @@ class _AdminBookingDetailsScreenState
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.save_outlined),
-            label: const Text('Save changes'),
+            label: const Text('Save schedule & booking changes'),
           ),
           if (_isPaid) ...[
             const SizedBox(height: 12),

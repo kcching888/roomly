@@ -22,10 +22,20 @@ import 'add_member_dialog.dart';
 import 'stripe_checkout_screen.dart';
 import 'roomly_customization.dart';
 import 'platform_access_gate.dart';
+import 'availability_slot_explorer.dart';
+import 'marketplace_screen.dart';
 
 typedef Row = Map<String, dynamic>;
 
 SupabaseClient get db => Supabase.instance.client;
+
+SupabaseClient? get maybeDb {
+  try {
+    return Supabase.instance.client;
+  } catch (_) {
+    return null;
+  }
+}
 
 List<Row> rows(dynamic value) {
   return (value as List)
@@ -408,17 +418,22 @@ class _RoomlyAppState extends State<RoomlyApp> {
       GoRoute(
         path: '/',
         builder: (context, state) {
-          return const Scaffold(
-            body: Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text(
-                  'Welcome to Roomly.\n\n'
-                  'Open the booking link provided by your organization.',
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            ),
+          final client = maybeDb;
+          if (client == null) {
+            return MarketplaceScreen(
+              key: const ValueKey('marketplace:uninitialized'),
+              toggleTheme: _toggleTheme,
+            );
+          }
+          return StreamBuilder<AuthState>(
+            stream: client.auth.onAuthStateChange,
+            builder: (context, snapshot) {
+              final userId = client.auth.currentUser?.id ?? 'guest';
+              return MarketplaceScreen(
+                key: ValueKey('marketplace:$userId'),
+                toggleTheme: _toggleTheme,
+              );
+            },
           );
         },
       ),
@@ -519,11 +534,13 @@ class _BookingHomeState extends State<BookingHome> {
   List<Row> _organizations = [];
   Row? _organization;
   Row? _signupContext;
+  Map<String, dynamic>? _bookingContext;
   Map<String, dynamic>? _publicBranding;
   String? _membershipNotice;
   int _loadRequest = 0;
   bool _requestingMembership = false;
   String? _requestStatus;
+  bool _useSlotExplorer = true;
 
   DateTime _day = DateTime.now().add(const Duration(days: 1));
   TimeOfDay _start = const TimeOfDay(hour: 9, minute: 0);
@@ -544,6 +561,20 @@ class _BookingHomeState extends State<BookingHome> {
 
   String get _zone {
     return _organization?['timezone'] as String? ?? 'America/Edmonton';
+  }
+
+  int get _bookingHorizonDays {
+    return (_bookingContext?['booking_horizon_days'] as num?)?.toInt() ??
+        (_organization?['booking_horizon_days'] as num?)?.toInt() ??
+        30;
+  }
+
+  bool get _isMember {
+    return _bookingContext?['is_member'] == true;
+  }
+
+  bool get _feeWaived {
+    return _bookingContext?['fee_waived'] == true;
   }
 
   @override
@@ -567,6 +598,7 @@ class _BookingHomeState extends State<BookingHome> {
     _error = null;
     _membershipNotice = null;
     _signupContext = null;
+    _bookingContext = null;
     _organizations = [];
     _organization = null;
     _admin = false;
@@ -674,6 +706,7 @@ class _BookingHomeState extends State<BookingHome> {
 
     setState(() {
       _organization = organization;
+      _bookingContext = null;
       _day = DateTime(now.year, now.month, now.day + 1);
       _results = null;
       _searched = null;
@@ -682,6 +715,20 @@ class _BookingHomeState extends State<BookingHome> {
       _tab = 0;
       _error = null;
     });
+
+    try {
+      final ctxResult = await db.rpc(
+        'rm_get_organization_booking_context',
+        params: {'p_organization_id': organization['id']},
+      );
+      if (mounted && request == _organizationRequest && ctxResult is Map) {
+        setState(() {
+          _bookingContext = Map<String, dynamic>.from(ctxResult);
+        });
+      }
+    } catch (_) {
+      // Non-fatal fallback to organization row defaults.
+    }
 
     if (db.auth.currentUser == null) return;
 
@@ -753,12 +800,17 @@ class _BookingHomeState extends State<BookingHome> {
   Future<void> _pickDate() async {
     final now = tz.TZDateTime.now(tz.getLocation(_zone));
     final today = DateTime(now.year, now.month, now.day);
+    final maxDays = _admin ? 365 : _bookingHorizonDays;
+    final maxDate = today.add(Duration(days: maxDays));
+    final initial = _day.isBefore(today)
+        ? today
+        : (_day.isAfter(maxDate) ? maxDate : _day);
 
     final selected = await showDatePicker(
       context: context,
-      initialDate: _day.isBefore(today) ? today : _day,
+      initialDate: initial,
       firstDate: today,
-      lastDate: today.add(const Duration(days: 365)),
+      lastDate: maxDate,
     );
 
     if (selected == null || !mounted) return;
@@ -1030,12 +1082,17 @@ class _BookingHomeState extends State<BookingHome> {
         _organization?['name'] as String? ??
         _signupContext?['organization_name'] as String?;
 
+    final allowExternal = _organization?['allow_external_bookings'] == true;
+    final canRequestInternalJoin = _signupContext != null;
+
     await showDialog<void>(
       context: context,
       builder: (_) => AuthDialog(
         organizationId: organizationId,
         organizationName: organizationName,
         initialRegister: register,
+        allowExternalCustomer: allowExternal,
+        allowInternalJoinRequest: canRequestInternalJoin,
       ),
     );
   }
@@ -1113,12 +1170,26 @@ class _BookingHomeState extends State<BookingHome> {
       return;
     }
 
+    final termsText =
+        (_bookingContext?['terms_and_conditions'] as String?) ?? '';
+    final termsContact =
+        (_bookingContext?['terms_contact_email'] as String?) ??
+        (_bookingContext?['contact_email'] as String?) ??
+        '';
+    final termsRequired = _bookingContext?['terms_required'] == true ||
+        (!_isMember && termsText.trim().isNotEmpty);
+
     final completed = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (_) => BookingDialog(
         room: room,
         criteria: criteria,
+        customerType: _isMember ? 'internal' : 'external',
+        feeWaived: _feeWaived,
+        termsRequired: termsRequired,
+        termsAndConditions: termsText,
+        termsContactEmail: termsContact,
         stripeChargesEnabled: _organization?['stripe_charges_enabled'] == true,
         stripeTaxEnabled: _organization?['stripe_tax_enabled'] == true,
         taxEnabled: _organization?['tax_enabled'] == true,
@@ -1137,10 +1208,27 @@ class _BookingHomeState extends State<BookingHome> {
 
     if (completed == true) {
       _navigate(1);
-    } else {
+    } else if (!_useSlotExplorer) {
       // Availability may have changed while the dialog was open.
       _search();
     }
+  }
+
+  Future<void> _chooseSlotFromExplorer(
+    Row room,
+    DateTime startUtc,
+    DateTime endUtc,
+    int attendees,
+  ) async {
+    if (_organization == null) return;
+    final criteria = RoomSearch(
+      organizationId: _organization!['id'] as String,
+      zone: _zone,
+      start: startUtc,
+      end: endUtc,
+      attendees: attendees,
+    );
+    await _chooseRoom(room, criteria);
   }
 
   Future<void> _payForBooking(Row booking) async {
@@ -1177,7 +1265,189 @@ class _BookingHomeState extends State<BookingHome> {
     }
   }
 
+  Future<void> _approveBookingWithChargeReview(Row booking) async {
+    final currentSubtotal =
+        ((booking['subtotal_cents'] as num?) ??
+                (booking['quoted_total_cents'] as num?) ??
+                0)
+            .toInt();
+    final origSubtotal =
+        ((booking['original_subtotal_cents'] as num?) ?? currentSubtotal)
+            .toInt();
+    final subtotalCtrl = TextEditingController(
+      text: (currentSubtotal / 100).toStringAsFixed(2),
+    );
+    final noteCtrl = TextEditingController(
+      text: (booking['admin_price_note'] as String?) ?? '',
+    );
+
+    final result = await showDialog<({bool approved, int? overrideCents, String note})>(
+      context: context,
+      builder: (dialogContext) {
+        String? dialogError;
+        return StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            return AlertDialog(
+              title: const Text('Review final charge & approve'),
+              content: SizedBox(
+                width: 460,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${booking['title']}',
+                        style: Theme.of(dialogContext).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'System-calculated pre-tax subtotal: ${money(origSubtotal)}',
+                      ),
+                      Text(
+                        'Current quoted total (incl. tax): '
+                        '${money((booking['quoted_total_cents'] as num?) ?? 0)}',
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: subtotalCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: const InputDecoration(
+                          labelText: 'Final pre-tax charge (CAD)',
+                          prefixText: 'CA\$ ',
+                          helperText:
+                              'Applicable GST/HST and PST are recalculated automatically.',
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: noteCtrl,
+                        maxLength: 160,
+                        decoration: const InputDecoration(
+                          labelText: 'Adjustment note (optional)',
+                          hintText: 'Shown on customer invoice/email',
+                          counterText: '',
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: () {
+                            setDialogState(() {
+                              subtotalCtrl.text = '0.00';
+                              if (noteCtrl.text.trim().isEmpty) {
+                                noteCtrl.text = 'Fee waived by administrator';
+                              }
+                            });
+                          },
+                          icon: const Icon(Icons.money_off_csred_outlined),
+                          label: const Text('Waive fee (set to CA\$0.00)'),
+                        ),
+                      ),
+                      if (dialogError != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          dialogError!,
+                          style: TextStyle(
+                            color: Theme.of(dialogContext).colorScheme.error,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton.icon(
+                  onPressed: () {
+                    final parsed =
+                        double.tryParse(subtotalCtrl.text.trim());
+                    if (parsed == null || parsed < 0 || parsed > 1000000) {
+                      setDialogState(() {
+                        dialogError =
+                            'Enter a valid charge of CA\$0.00 or more.';
+                      });
+                      return;
+                    }
+                    final cents = (parsed * 100).round();
+                    final changed = cents != currentSubtotal ||
+                        noteCtrl.text.trim().isNotEmpty;
+                    Navigator.pop(
+                      dialogContext,
+                      (
+                        approved: true,
+                        overrideCents: changed ? cents : null,
+                        note: noteCtrl.text.trim(),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.check_circle_outline),
+                  label: const Text('Confirm & approve'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    subtotalCtrl.dispose();
+    noteCtrl.dispose();
+
+    if (result == null || !result.approved || !mounted) return;
+
+    setState(() {
+      _changingStatus = true;
+      _error = null;
+    });
+
+    try {
+      if (result.overrideCents != null) {
+        await db.rpc(
+          'rm_admin_override_booking_charge',
+          params: {
+            'p_booking_id': booking['id'],
+            'p_override_subtotal_cents': result.overrideCents,
+            'p_price_note': result.note,
+            'p_clear_override': false,
+            'p_approve': true,
+          },
+        );
+      } else {
+        await db.rpc(
+          'rm_change_booking_status',
+          params: {'p_booking_id': booking['id'], 'p_status': 'confirmed'},
+        );
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _changingStatus = false;
+        _bookings = _fetchBookings(_tab == 2);
+        _results = null;
+        _searched = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _changingStatus = false;
+        _error = readableError(error);
+      });
+    }
+  }
+
   Future<void> _changeStatus(Row booking, String status) async {
+    if (_admin && status == 'confirmed' && booking['status'] == 'pending') {
+      await _approveBookingWithChargeReview(booking);
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -1270,151 +1540,207 @@ class _BookingHomeState extends State<BookingHome> {
   }
 
   Widget _searchView() {
+    final orgId = _organization?['id'] as String?;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          'Find an available room',
-          style: Theme.of(context).textTheme.headlineSmall,
-        ),
-        const SizedBox(height: 8),
-        const Text(
-          'Choose your date, time and group size. '
-          'We’ll show rooms that fit.',
-        ),
-        const SizedBox(height: 24),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
+        Wrap(
+          spacing: 16,
+          runSpacing: 12,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 16,
-                  children: [
-                    SizedBox(
-                      width: 180,
-                      child: OutlinedButton.icon(
-                        onPressed: _pickDate,
-                        icon: const Icon(Icons.calendar_today_outlined),
-                        label: Text(DateFormat('EEE, MMM d').format(_day)),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 150,
-                      child: OutlinedButton(
-                        onPressed: () => _pickTime(true),
-                        child: Text('From ${_start.format(context)}'),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 150,
-                      child: OutlinedButton(
-                        onPressed: () => _pickTime(false),
-                        child: Text('To ${_end.format(context)}'),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 140,
-                      child: TextField(
-                        controller: _guests,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Guests'),
-                        onChanged: (_) {
-                          setState(_invalidateSearch);
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
                 Text(
-                  'All times: $_zone. '
-                  'Opening hours include setup and cleanup buffers.',
-                  style: Theme.of(context).textTheme.bodySmall,
+                  'Find an available room',
+                  style: Theme.of(context).textTheme.headlineSmall,
                 ),
-                const SizedBox(height: 20),
-                FilledButton.icon(
-                  onPressed: _search,
-                  icon: const Icon(Icons.search),
-                  label: const Text('Find available rooms'),
+                const SizedBox(height: 6),
+                Text(
+                  _useSlotExplorer
+                      ? 'Browse open time slots across the next $_bookingHorizonDays days.'
+                      : 'Choose your exact date, time, and group size.',
                 ),
               ],
             ),
-          ),
+            SegmentedButton<bool>(
+              segments: [
+                ButtonSegment<bool>(
+                  value: true,
+                  icon: const Icon(Icons.calendar_view_week_outlined),
+                  label: Text('Open slots ($_bookingHorizonDays days)'),
+                ),
+                const ButtonSegment<bool>(
+                  value: false,
+                  icon: Icon(Icons.access_time_outlined),
+                  label: Text('Exact time'),
+                ),
+              ],
+              selected: {_useSlotExplorer},
+              onSelectionChanged: (selection) {
+                setState(() => _useSlotExplorer = selection.first);
+              },
+            ),
+          ],
         ),
-        const SizedBox(height: 24),
-        if (_results == null)
-          _message(
-            'Your next gathering starts here',
-            'Search to see suitable rooms and estimated rental costs.',
+        if (_feeWaived) ...[
+          const SizedBox(height: 12),
+          Card(
+            color: Theme.of(context).colorScheme.secondaryContainer,
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Text(
+                'Internal member privilege: booking fees are waived on your account.',
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 20),
+        if (_useSlotExplorer && orgId != null)
+          AvailabilitySlotExplorer(
+            organizationId: orgId,
+            timezone: _zone,
+            horizonDays: _bookingHorizonDays,
+            guestsController: _guests,
+            onChooseSlot: _chooseSlotFromExplorer,
           )
-        else
-          FutureBuilder<List<Row>>(
-            future: _results,
-            builder: (context, snapshot) {
-              if (snapshot.connectionState != ConnectionState.done) {
-                return const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 32),
-                  child: LinearProgressIndicator(),
-                );
-              }
-
-              if (snapshot.hasError) {
-                return _message(
-                  'Search could not be completed',
-                  readableError(snapshot.error!),
-                  action: OutlinedButton(
-                    onPressed: _search,
-                    child: const Text('Try again'),
-                  ),
-                );
-              }
-
-              final available = snapshot.data ?? [];
-              final criteria = _searched!;
-
-              if (available.isEmpty) {
-                return _message(
-                  'No matching rooms',
-                  'Try a different time or a smaller group. '
-                      'Opening hours and setup/cleanup time also affect availability.',
-                );
-              }
-
-              return Column(
+        else ...[
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    '${available.length} available rooms',
-                    style: Theme.of(context).textTheme.titleLarge,
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 16,
+                    children: [
+                      SizedBox(
+                        width: 180,
+                        child: OutlinedButton.icon(
+                          onPressed: _pickDate,
+                          icon: const Icon(Icons.calendar_today_outlined),
+                          label: Text(DateFormat('EEE, MMM d').format(_day)),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 150,
+                        child: OutlinedButton(
+                          onPressed: () => _pickTime(true),
+                          child: Text('From ${_start.format(context)}'),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 150,
+                        child: OutlinedButton(
+                          onPressed: () => _pickTime(false),
+                          child: Text('To ${_end.format(context)}'),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 140,
+                        child: TextField(
+                          controller: _guests,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'Guests'),
+                          onChanged: (_) {
+                            setState(_invalidateSearch);
+                          },
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 8),
-                  Text(criteria.label),
                   const SizedBox(height: 16),
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final width = constraints.maxWidth >= 760
-                          ? (constraints.maxWidth - 16) / 2
-                          : constraints.maxWidth;
-
-                      return Wrap(
-                        spacing: 16,
-                        runSpacing: 16,
-                        children: available.map((room) {
-                          return SizedBox(
-                            width: width,
-                            child: _roomCard(room, criteria),
-                          );
-                        }).toList(),
-                      );
-                    },
+                  Text(
+                    'All times: $_zone · Advance booking window: $_bookingHorizonDays days. '
+                    'Opening hours include setup and cleanup buffers.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 20),
+                  FilledButton.icon(
+                    onPressed: _search,
+                    icon: const Icon(Icons.search),
+                    label: const Text('Find available rooms'),
                   ),
                 ],
-              );
-            },
+              ),
+            ),
           ),
+          const SizedBox(height: 24),
+          if (_results == null)
+            _message(
+              'Your next gathering starts here',
+              'Search to see suitable rooms and estimated rental costs.',
+            )
+          else
+            FutureBuilder<List<Row>>(
+              future: _results,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 32),
+                    child: LinearProgressIndicator(),
+                  );
+                }
+
+                if (snapshot.hasError) {
+                  return _message(
+                    'Search could not be completed',
+                    readableError(snapshot.error!),
+                    action: OutlinedButton(
+                      onPressed: _search,
+                      child: const Text('Try again'),
+                    ),
+                  );
+                }
+
+                final available = snapshot.data ?? [];
+                final criteria = _searched!;
+
+                if (available.isEmpty) {
+                  return _message(
+                    'No matching rooms',
+                    'Try a different time or a smaller group. '
+                        'Opening hours and setup/cleanup time also affect availability.',
+                  );
+                }
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${available.length} available rooms',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(criteria.label),
+                    const SizedBox(height: 16),
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final width = constraints.maxWidth >= 760
+                            ? (constraints.maxWidth - 16) / 2
+                            : constraints.maxWidth;
+
+                        return Wrap(
+                          spacing: 16,
+                          runSpacing: 16,
+                          children: available.map((room) {
+                            return SizedBox(
+                              width: width,
+                              child: _roomCard(room, criteria),
+                            );
+                          }).toList(),
+                        );
+                      },
+                    ),
+                  ],
+                );
+              },
+            ),
+        ],
       ],
     );
   }
@@ -1620,7 +1946,8 @@ class _BookingHomeState extends State<BookingHome> {
         ),
         const SizedBox(height: 3),
         Text(
-          '$roomName · ${booking['attendees']} guests',
+          '$roomName · ${booking['attendees']} guests'
+          '${booking['booking_customer_type'] == 'external' ? ' · External' : ''}',
           style: TextStyle(fontSize: 16, height: 1.45, color: scheme.onSurfaceVariant),
         ),
         if (equipment.isNotEmpty) ...[
@@ -1630,6 +1957,15 @@ class _BookingHomeState extends State<BookingHome> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+          ),
+        ],
+        if (((booking['admin_price_note'] as String?) ?? '').trim().isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(
+            'Note: ${(booking['admin_price_note'] as String).trim()}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11, color: scheme.primary),
           ),
         ],
       ],
@@ -1844,12 +2180,23 @@ class _BookingHomeState extends State<BookingHome> {
                               ? '${money(booking['quoted_total_cents'] as num)} quoted room rental'
                               : '${money(booking['quoted_total_cents'] as num)} quoted total',
                         ),
+                        if (((booking['admin_price_note'] as String?) ?? '')
+                            .trim()
+                            .isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            'Adjustment note: ${(booking['admin_price_note'] as String).trim()}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
                         const SizedBox(height: 8),
                         Wrap(
                           spacing: 8,
                           runSpacing: 4,
                           children: [
                             Chip(label: Text(status.toUpperCase())),
+                            if (booking['fee_waived'] == true)
+                              const Chip(label: Text('FEE WAIVED')),
                             if (booking['payment_status'] != null &&
                                 booking['payment_status'] != 'not_required')
                               Chip(
@@ -2174,6 +2521,11 @@ class _BookingHomeState extends State<BookingHome> {
       );
     }
     final headerActions = <Widget>[
+          IconButton(
+            tooltip: 'All venues (Marketplace)',
+            onPressed: () => context.go('/'),
+            icon: const Icon(Icons.storefront_outlined),
+          ),
           if (db.auth.currentUser != null)
             FutureBuilder<bool>(
               future: db.rpc('rm_is_system_admin'),
@@ -2215,13 +2567,13 @@ class _BookingHomeState extends State<BookingHome> {
             ),
           if (_admin)
             IconButton(
-              tooltip: 'Manage members',
+              tooltip: 'Manage internal customers',
               onPressed: _openMemberManagement,
               icon: const Icon(Icons.group_outlined),
             ),
           if (_admin)
             IconButton(
-              tooltip: 'Add organization member',
+              tooltip: 'Create / add internal customer',
               onPressed: _openAddMember,
               icon: const Icon(Icons.person_add_outlined),
             ),
@@ -2231,9 +2583,16 @@ class _BookingHomeState extends State<BookingHome> {
               onPressed: _openOrganizationProfile,
               icon: const Icon(Icons.business_outlined),
             ),
-          if (db.auth.currentUser == null)
-            TextButton(onPressed: _authenticate, child: const Text('Sign in'))
-          else
+          if (db.auth.currentUser == null) ...[
+            TextButton(
+              onPressed: () => _authenticate(register: false),
+              child: const Text('Sign in'),
+            ),
+            TextButton(
+              onPressed: () => _authenticate(register: true),
+              child: const Text('Create account'),
+            ),
+          ] else
             TextButton(
               onPressed: () async {
                 try {
@@ -2316,11 +2675,15 @@ class AuthDialog extends StatefulWidget {
     this.organizationId,
     this.organizationName,
     this.initialRegister = false,
+    this.allowExternalCustomer = true,
+    this.allowInternalJoinRequest = false,
   });
 
   final String? organizationId;
   final String? organizationName;
   final bool initialRegister;
+  final bool allowExternalCustomer;
+  final bool allowInternalJoinRequest;
 
   @override
   State<AuthDialog> createState() => _AuthDialogState();
@@ -2341,7 +2704,10 @@ class _AuthDialogState extends State<AuthDialog> {
   void initState() {
     super.initState();
     _register = widget.initialRegister;
-    _joinOrganization = _register && widget.organizationId != null;
+    _joinOrganization =
+        _register &&
+        widget.organizationId != null &&
+        !widget.allowExternalCustomer;
   }
 
   @override
@@ -2359,7 +2725,10 @@ class _AuthDialogState extends State<AuthDialog> {
       _register = !_register;
       _error = null;
       _notice = null;
-      if (_register) _joinOrganization = widget.organizationId != null;
+      if (_register) {
+        _joinOrganization =
+            widget.organizationId != null && !widget.allowExternalCustomer;
+      }
     });
   }
 
@@ -2411,8 +2780,7 @@ class _AuthDialogState extends State<AuthDialog> {
           _password.clear();
           _notice =
               'Check your email for account confirmation, then return '
-              'to this organization link and sign in. Membership may require '
-              'administrator approval.';
+              'and sign in to continue booking.';
         });
       } else {
         await db.auth.signInWithPassword(email: email, password: password);
@@ -2430,10 +2798,15 @@ class _AuthDialogState extends State<AuthDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final showJoinToggle =
+        _register &&
+        widget.organizationId != null &&
+        (!widget.allowExternalCustomer || widget.allowInternalJoinRequest);
+
     return PopScope(
       canPop: !_busy,
       child: AlertDialog(
-        title: Text(_register ? 'Create your account' : 'Sign in'),
+        title: Text(_register ? 'Create your Roomly account' : 'Sign in'),
         content: SizedBox(
           width: 460,
           child: SingleChildScrollView(
@@ -2446,7 +2819,14 @@ class _AuthDialogState extends State<AuthDialog> {
                     widget.organizationName!,
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
+                ],
+                if (_register && widget.allowExternalCustomer) ...[
+                  const Text(
+                    'A single Roomly account lets you book public rooms across '
+                    'any participating organization.',
+                  ),
+                  const SizedBox(height: 12),
                 ],
                 if (_register) ...[
                   TextField(
@@ -2495,17 +2875,17 @@ class _AuthDialogState extends State<AuthDialog> {
                   decoration: const InputDecoration(labelText: 'Password'),
                   onSubmitted: (_) => _submit(),
                 ),
-                if (_register && widget.organizationId != null) ...[
+                if (showJoinToggle) ...[
                   const SizedBox(height: 12),
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     controlAffinity: ListTileControlAffinity.leading,
                     title: Text(
-                      'Join ${widget.organizationName ?? "this organization"}',
+                      'Request internal membership in ${widget.organizationName ?? "this organization"}',
                     ),
                     subtitle: const Text(
-                      'Membership may require administrator approval. '
-                      'This does not grant administrator access.',
+                      'Optional if you are booking as an external customer. '
+                      'Internal membership requires administrator approval.',
                     ),
                     value: _joinOrganization,
                     onChanged: _busy
@@ -2571,6 +2951,11 @@ class BookingDialog extends StatefulWidget {
     super.key,
     required this.room,
     required this.criteria,
+    this.customerType = 'external',
+    this.feeWaived = false,
+    this.termsRequired = false,
+    this.termsAndConditions = '',
+    this.termsContactEmail = '',
     this.stripeChargesEnabled = false,
     this.stripeTaxEnabled = false,
     this.taxEnabled = false,
@@ -2586,6 +2971,11 @@ class BookingDialog extends StatefulWidget {
 
   final Row room;
   final RoomSearch criteria;
+  final String customerType;
+  final bool feeWaived;
+  final bool termsRequired;
+  final String termsAndConditions;
+  final String termsContactEmail;
   final bool stripeChargesEnabled;
   final bool stripeTaxEnabled;
   final bool taxEnabled;
@@ -2609,14 +2999,22 @@ class _BookingDialogState extends State<BookingDialog> {
   int _step = 0;
   bool _busy = false;
   bool _attempted = false;
+  bool _acceptedTerms = false;
 
   List<Row> _equipmentOptions = [];
   final Set<String> _selectedEquipment = {};
   bool _loadingEquipment = true;
   String? _equipmentError;
 
+  Map<String, dynamic>? _serverQuote;
+  bool _loadingQuote = false;
+  int _quoteRequest = 0;
+
   String? _error;
   Row? _created;
+
+  bool get _mustAgreeTerms =>
+      widget.termsRequired && widget.termsAndConditions.trim().isNotEmpty;
 
   @override
   void initState() {
@@ -2630,6 +3028,13 @@ class _BookingDialogState extends State<BookingDialog> {
     super.dispose();
   }
 
+  bool _isItemMandatory(Row item) {
+    if (widget.customerType == 'internal') {
+      return item['mandatory_for_internal'] == true;
+    }
+    return item['mandatory_for_external'] == true;
+  }
+
   Future<void> _loadEquipment() async {
     setState(() {
       _loadingEquipment = true;
@@ -2639,17 +3044,28 @@ class _BookingDialogState extends State<BookingDialog> {
     try {
       final data = await db
           .from('rm_room_equipment')
-          .select('id, name, description, hourly_rate_cents')
+          .select(
+            'id, name, description, hourly_rate_cents, '
+            'mandatory_for_internal, mandatory_for_external',
+          )
           .eq('room_id', widget.room['id'])
           .eq('active', true)
           .order('name');
 
       if (!mounted) return;
 
+      final items = rows(data);
+      for (final item in items) {
+        if (_isItemMandatory(item)) {
+          _selectedEquipment.add(item['id'] as String);
+        }
+      }
+
       setState(() {
-        _equipmentOptions = rows(data);
+        _equipmentOptions = items;
         _loadingEquipment = false;
       });
+      await _refreshServerQuote();
     } catch (error) {
       if (!mounted) return;
 
@@ -2660,15 +3076,53 @@ class _BookingDialogState extends State<BookingDialog> {
     }
   }
 
+  Future<void> _refreshServerQuote() async {
+    final req = ++_quoteRequest;
+    setState(() => _loadingQuote = true);
+
+    try {
+      final result = await db.rpc(
+        'rm_quote_booking',
+        params: {
+          'p_room_id': widget.room['id'],
+          'p_start': widget.criteria.start.toIso8601String(),
+          'p_end': widget.criteria.end.toIso8601String(),
+          'p_equipment_ids': _selectedEquipment.toList(),
+        },
+      );
+
+      if (!mounted || req != _quoteRequest) return;
+      setState(() {
+        _serverQuote = Map<String, dynamic>.from(result as Map);
+        _loadingQuote = false;
+      });
+    } catch (_) {
+      if (!mounted || req != _quoteRequest) return;
+      setState(() => _loadingQuote = false);
+    }
+  }
+
   List<Row> get _selectedEquipmentItems {
     return _equipmentOptions
         .where((item) => _selectedEquipment.contains(item['id']))
         .toList();
   }
 
-  int get _roomEstimate => widget.criteria.estimate(widget.room);
+  bool get _effectiveFeeWaived =>
+      (_serverQuote?['fee_waived'] == true) || widget.feeWaived;
+
+  int get _roomEstimate {
+    if (_serverQuote != null) {
+      return (_serverQuote!['room_total_cents'] as num).toInt();
+    }
+    return _effectiveFeeWaived ? 0 : widget.criteria.estimate(widget.room);
+  }
 
   int get _equipmentEstimate {
+    if (_serverQuote != null) {
+      return (_serverQuote!['equipment_total_cents'] as num).toInt();
+    }
+    if (_effectiveFeeWaived) return 0;
     return _selectedEquipmentItems.fold(
       0,
       (sum, item) =>
@@ -2676,14 +3130,25 @@ class _BookingDialogState extends State<BookingDialog> {
     );
   }
 
-  int get _subtotalEstimate => _roomEstimate + _equipmentEstimate;
+  int get _subtotalEstimate {
+    if (_serverQuote != null && _serverQuote!['subtotal_cents'] != null) {
+      return (_serverQuote!['subtotal_cents'] as num).toInt();
+    }
+    return _roomEstimate + _equipmentEstimate;
+  }
 
   int get _taxEstimate {
+    if (_serverQuote != null && _serverQuote!['tax_cents'] != null) {
+      return (_serverQuote!['tax_cents'] as num).toInt();
+    }
     if (!widget.taxEnabled || widget.taxRateBps <= 0) return 0;
     return (_subtotalEstimate * widget.taxRateBps / 10000).round();
   }
 
   int get _pstEstimate {
+    if (_serverQuote != null && _serverQuote!['pst_cents'] != null) {
+      return (_serverQuote!['pst_cents'] as num).toInt();
+    }
     if (!widget.pstEnabled || widget.pstRateBps <= 0) return 0;
     final base =
         (widget.pstOnRooms ? _roomEstimate : 0) +
@@ -2691,9 +3156,22 @@ class _BookingDialogState extends State<BookingDialog> {
     return (base * widget.pstRateBps / 10000).round();
   }
 
-  int get _totalEstimate => _subtotalEstimate + _taxEstimate + _pstEstimate;
+  int get _totalEstimate {
+    if (_serverQuote != null && _serverQuote!['total_cents'] != null) {
+      return (_serverQuote!['total_cents'] as num).toInt();
+    }
+    return _subtotalEstimate + _taxEstimate + _pstEstimate;
+  }
 
   Future<void> _submit() async {
+    if (_mustAgreeTerms && !_acceptedTerms) {
+      setState(() {
+        _error =
+            'Please read and agree to the Terms & Conditions before submitting.';
+      });
+      return;
+    }
+
     setState(() {
       _busy = true;
       _attempted = true;
@@ -2702,7 +3180,7 @@ class _BookingDialogState extends State<BookingDialog> {
 
     try {
       final result = await db.rpc(
-        'rm_create_booking',
+        'rm_create_booking_v2',
         params: {
           'p_room_id': widget.room['id'],
           'p_start': widget.criteria.start.toIso8601String(),
@@ -2710,8 +3188,8 @@ class _BookingDialogState extends State<BookingDialog> {
           'p_attendees': widget.criteria.attendees,
           'p_title': _title.text.trim(),
           'p_request_id': _requestId,
-          if (_selectedEquipment.isNotEmpty)
-            'p_equipment_ids': _selectedEquipment.toList(),
+          'p_equipment_ids': _selectedEquipment.toList(),
+          'p_accept_terms': _acceptedTerms,
         },
       );
 
@@ -2758,6 +3236,47 @@ class _BookingDialogState extends State<BookingDialog> {
         _error = readableError(error);
       });
     }
+  }
+
+  Future<void> _showFullTermsDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Terms & Conditions'),
+        content: SizedBox(
+          width: 520,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SelectableText(widget.termsAndConditions.trim()),
+                if (widget.termsContactEmail.trim().isNotEmpty) ...[
+                  const Divider(height: 24),
+                  SelectableText(
+                    'Questions about these Terms & Conditions? '
+                    'Contact: ${widget.termsContactEmail.trim()}',
+                    style: Theme.of(dialogContext).textTheme.bodySmall,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Close'),
+          ),
+          FilledButton(
+            onPressed: () {
+              setState(() => _acceptedTerms = true);
+              Navigator.pop(dialogContext);
+            },
+            child: const Text('I agree'),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _priceLine(String label, String amount, {bool emphasize = false}) {
@@ -2815,37 +3334,118 @@ class _BookingDialogState extends State<BookingDialog> {
       children: [
         const SizedBox(height: 12),
         Text(
-          'Optional equipment',
+          'Room equipment',
           style: Theme.of(context).textTheme.titleMedium,
         ),
         const SizedBox(height: 4),
         for (final item in _equipmentOptions)
+          Builder(
+            builder: (context) {
+              final mandatory = _isItemMandatory(item);
+              final linePrice = _effectiveFeeWaived
+                  ? 0
+                  : widget.criteria.estimateRate(
+                      item['hourly_rate_cents'] as num,
+                    );
+              return CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: mandatory || _selectedEquipment.contains(item['id']),
+                onChanged: (_busy || mandatory)
+                    ? null
+                    : (checked) {
+                        setState(() {
+                          if (checked == true) {
+                            _selectedEquipment.add(item['id'] as String);
+                          } else {
+                            _selectedEquipment.remove(item['id']);
+                          }
+                        });
+                        _refreshServerQuote();
+                      },
+                title: Text(
+                  '${item['name']}${mandatory ? ' (Required)' : ''}',
+                ),
+                subtitle: Text(
+                  [
+                    _effectiveFeeWaived
+                        ? 'CA\$0.00 (Member fee waived)'
+                        : '${money(item['hourly_rate_cents'] as num)} / hour · '
+                          '${money(linePrice)} for this booking',
+                    if (((item['description'] as String?) ?? '').isNotEmpty)
+                      item['description'] as String,
+                  ].join('\n'),
+                ),
+              );
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _buildTermsSection() {
+    if (widget.termsAndConditions.trim().isEmpty) {
+      return const SizedBox.shrink();
+    }
+    if (!_mustAgreeTerms && widget.customerType == 'internal') {
+      return const SizedBox.shrink();
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          widgets.Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Terms & Conditions',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+              ),
+              TextButton(
+                onPressed: _busy ? null : _showFullTermsDialog,
+                child: const Text('Read full T&C'),
+              ),
+            ],
+          ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 110),
+            child: SingleChildScrollView(
+              child: Text(
+                widget.termsAndConditions.trim(),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+          ),
+          if (widget.termsContactEmail.trim().isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              'T&C inquiries: ${widget.termsContactEmail.trim()} '
+              '(also included in your confirmation email)',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+          const SizedBox(height: 4),
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
-            value: _selectedEquipment.contains(item['id']),
+            value: _acceptedTerms,
             onChanged: _busy
                 ? null
-                : (checked) {
-                    setState(() {
-                      if (checked == true) {
-                        _selectedEquipment.add(item['id'] as String);
-                      } else {
-                        _selectedEquipment.remove(item['id']);
-                      }
-                    });
-                  },
-            title: Text(item['name'] as String),
-            subtitle: Text(
-              [
-                '${money(item['hourly_rate_cents'] as num)} / hour · '
-                    '${money(widget.criteria.estimateRate(item['hourly_rate_cents'] as num))} for this booking',
-                if (((item['description'] as String?) ?? '').isNotEmpty)
-                  item['description'] as String,
-              ].join('\n'),
+                : (checked) => setState(() => _acceptedTerms = checked ?? false),
+            title: const Text(
+              'I have read and agree to the Terms & Conditions',
             ),
           ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -2871,6 +3471,9 @@ class _BookingDialogState extends State<BookingDialog> {
     }
 
     final useStripeTaxOnly = !widget.taxEnabled && widget.stripeTaxEnabled;
+    final segments = (_serverQuote?['rate_segments'] as List? ?? [])
+        .map((s) => Map<String, dynamic>.from(s as Map))
+        .toList();
 
     return Container(
       padding: const EdgeInsets.all(12),
@@ -2883,12 +3486,40 @@ class _BookingDialogState extends State<BookingDialog> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _priceLine('Room rental', money(_roomEstimate)),
+          if (_loadingQuote)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: LinearProgressIndicator(),
+            ),
+          if (_effectiveFeeWaived)
+            _priceLine('Internal member (fees waived)', money(0))
+          else if (segments.length > 1) ...[
+            for (final seg in segments)
+              _priceLine(
+                'Room · ${seg['label']} '
+                '(${((seg['minutes'] as num) / 60).toStringAsFixed((seg['minutes'] as num) % 60 == 0 ? 0 : 1)}h '
+                '@ ${money(seg['hourly_rate_cents'] as num)}/hr)',
+                money(seg['amount_cents'] as num),
+              ),
+          ] else if (segments.length == 1 &&
+              segments.first['label'] != 'Standard rate') ...[
+            _priceLine(
+              'Room · ${segments.first['label']} '
+              '(${money(segments.first['hourly_rate_cents'] as num)}/hr)',
+              money(_roomEstimate),
+            ),
+          ] else
+            _priceLine('Room rental', money(_roomEstimate)),
           for (final item in selected)
             _priceLine(
-              '${item['name']} (${money(item['hourly_rate_cents'] as num)}/hr)',
+              '${item['name']}${_isItemMandatory(item) ? ' (Required)' : ''} '
+              '(${money(item['hourly_rate_cents'] as num)}/hr)',
               money(
-                widget.criteria.estimateRate(item['hourly_rate_cents'] as num),
+                _effectiveFeeWaived
+                    ? 0
+                    : widget.criteria.estimateRate(
+                        item['hourly_rate_cents'] as num,
+                      ),
               ),
             ),
           if ((widget.taxEnabled && _taxEstimate > 0) ||
@@ -2935,7 +3566,7 @@ class _BookingDialogState extends State<BookingDialog> {
               : 'Review your booking',
         ),
         content: SizedBox(
-          width: 480,
+          width: 500,
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -2950,7 +3581,10 @@ class _BookingDialogState extends State<BookingDialog> {
                 const SizedBox(height: 8),
                 Text('Timezone: ${widget.criteria.zone}'),
                 const SizedBox(height: 8),
-                Text('${widget.criteria.attendees} guests'),
+                Text(
+                  '${widget.criteria.attendees} guests · '
+                  '${widget.customerType == 'internal' ? 'Internal customer' : 'External customer'}',
+                ),
                 const SizedBox(height: 16),
                 if (_step == 0) ...[
                   Text(widget.room['description'] as String),
@@ -2970,6 +3604,7 @@ class _BookingDialogState extends State<BookingDialog> {
                   const SizedBox(height: 12),
                 ],
                 _buildCostSummary(success),
+                if (!success) _buildTermsSection(),
                 const SizedBox(height: 8),
                 Text(
                   widget.stripeChargesEnabled
@@ -3062,6 +3697,13 @@ class _BookingDialogState extends State<BookingDialog> {
                             if (_title.text.trim().isEmpty) {
                               setState(() {
                                 _error = 'Please enter an event name.';
+                              });
+                              return;
+                            }
+                            if (_mustAgreeTerms && !_acceptedTerms) {
+                              setState(() {
+                                _error =
+                                    'Please agree to the Terms & Conditions to continue.';
                               });
                               return;
                             }

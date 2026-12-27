@@ -1,0 +1,654 @@
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+
+import 'main.dart';
+import 'roomly_customization.dart';
+
+typedef MarketRow = Map<String, dynamic>;
+
+class MarketplaceScreen extends StatefulWidget {
+  const MarketplaceScreen({
+    super.key,
+    required this.toggleTheme,
+  });
+
+  final VoidCallback toggleTheme;
+
+  @override
+  State<MarketplaceScreen> createState() => _MarketplaceScreenState();
+}
+
+class _MarketplaceScreenState extends State<MarketplaceScreen> {
+  final _search = TextEditingController();
+  final _minGuests = TextEditingController(text: '1');
+
+  int _tab = 0; // 0 = Browse venues, 1 = My bookings across all venues
+  bool _loadingVenues = true;
+  String? _venueError;
+  List<MarketRow> _venues = [];
+
+  bool _loadingBookings = false;
+  bool _busyBookingAction = false;
+  String? _bookingsError;
+  List<MarketRow> _myBookings = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadVenues();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    _minGuests.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadVenues() async {
+    final client = maybeDb;
+    if (client == null) {
+      if (!mounted) return;
+      setState(() {
+        _venues = [];
+        _loadingVenues = false;
+      });
+      return;
+    }
+
+    setState(() {
+      _loadingVenues = true;
+      _venueError = null;
+    });
+
+    try {
+      final minCap = int.tryParse(_minGuests.text.trim()) ?? 1;
+      final data = await client.rpc(
+        'rm_list_marketplace_organizations',
+        params: {
+          'p_search': _search.text.trim(),
+          'p_min_capacity': minCap < 1 ? 1 : minCap,
+        },
+      );
+
+      if (!mounted) return;
+      final list = (data as List? ?? [])
+          .map((item) => Map<String, dynamic>.from(item as Map))
+          .toList();
+
+      setState(() {
+        _venues = list;
+        _loadingVenues = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loadingVenues = false;
+        _venueError = readableError(error);
+      });
+    }
+  }
+
+  Future<void> _loadAllMyBookings() async {
+    if (db.auth.currentUser == null) return;
+    setState(() {
+      _loadingBookings = true;
+      _bookingsError = null;
+    });
+
+    try {
+      final data = await db.rpc('rm_my_all_bookings');
+      if (!mounted) return;
+      final list = (data as List? ?? [])
+          .map((item) => Map<String, dynamic>.from(item as Map))
+          .toList();
+
+      setState(() {
+        _myBookings = list;
+        _loadingBookings = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loadingBookings = false;
+        _bookingsError = readableError(error);
+      });
+    }
+  }
+
+  Future<void> _openAuth({bool register = false}) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => AuthDialog(initialRegister: register),
+    );
+    if (!mounted) return;
+    await _loadVenues();
+    if (_tab == 1 && db.auth.currentUser != null) {
+      await _loadAllMyBookings();
+    }
+  }
+
+  Future<void> _payBooking(MarketRow booking) async {
+    setState(() {
+      _busyBookingAction = true;
+      _bookingsError = null;
+    });
+
+    try {
+      final completed = await launchStripeCheckout(
+        context,
+        booking['id'] as String,
+      );
+      if (!mounted) return;
+      setState(() => _busyBookingAction = false);
+      if (completed) {
+        await _loadAllMyBookings();
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busyBookingAction = false;
+        _bookingsError = readableError(error);
+      });
+    }
+  }
+
+  Future<void> _cancelBooking(MarketRow booking) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Cancel booking?'),
+        content: Text('Cancel "${booking['title']}"?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Keep booking'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Cancel booking'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      _busyBookingAction = true;
+      _bookingsError = null;
+    });
+
+    try {
+      await db.rpc(
+        'rm_change_booking_status',
+        params: {
+          'p_booking_id': booking['id'],
+          'p_status': 'cancelled',
+        },
+      );
+      if (!mounted) return;
+      setState(() => _busyBookingAction = false);
+      await _loadAllMyBookings();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busyBookingAction = false;
+        _bookingsError = readableError(error);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = maybeDb?.auth.currentUser;
+    final desktop = MediaQuery.sizeOf(context).width >= 900;
+
+    return Scaffold(
+      appBar: AppBar(
+        toolbarHeight: 84,
+        title: const RmBrandTitle(title: 'Roomly Marketplace'),
+        actions: [
+          if (user != null)
+            FutureBuilder<bool>(
+              future: db.rpc('rm_is_system_admin'),
+              builder: (context, snapshot) {
+                if (snapshot.data != true) return const SizedBox.shrink();
+                return IconButton(
+                  tooltip: 'Platform dashboard',
+                  onPressed: () => context.push('/platform'),
+                  icon: const Icon(Icons.admin_panel_settings_outlined),
+                );
+              },
+            ),
+          IconButton(
+            tooltip: 'Switch light/dark appearance',
+            onPressed: widget.toggleTheme,
+            icon: const Icon(Icons.brightness_6_outlined),
+          ),
+          if (user == null) ...[
+            TextButton(
+              onPressed: () => _openAuth(register: false),
+              child: const Text('Sign in'),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: FilledButton(
+                onPressed: () => _openAuth(register: true),
+                child: const Text('Create account'),
+              ),
+            ),
+          ] else ...[
+            TextButton.icon(
+              onPressed: () {
+                setState(() => _tab = _tab == 0 ? 1 : 0);
+                if (_tab == 1) _loadAllMyBookings();
+              },
+              icon: Icon(
+                _tab == 0 ? Icons.event_note_outlined : Icons.storefront_outlined,
+              ),
+              label: Text(_tab == 0 ? 'My bookings' : 'Browse venues'),
+            ),
+            TextButton(
+              onPressed: () async {
+                await db.auth.signOut();
+                if (!mounted) return;
+                setState(() => _tab = 0);
+                await _loadVenues();
+              },
+              child: const Text('Sign out'),
+            ),
+            const SizedBox(width: 8),
+          ],
+        ],
+      ),
+      body: SingleChildScrollView(
+        padding: EdgeInsets.all(desktop ? 32 : 16),
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1120),
+            child: _tab == 1 && user != null
+                ? _buildAllBookingsView()
+                : _buildMarketplaceDirectory(desktop),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMarketplaceDirectory(bool desktop) {
+    final user = maybeDb?.auth.currentUser;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Book rooms across participating venues',
+          style: Theme.of(context).textTheme.headlineSmall,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          user == null
+              ? 'Browse public community centres, boardrooms, and event halls. '
+                'Create a single Roomly account to book any participating venue.'
+              : 'Signed in as ${user.email ?? 'customer'}. Select any venue below '
+                'to explore open slots and book rooms.',
+        ),
+        const SizedBox(height: 20),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                SizedBox(
+                  width: desktop ? 380 : 260,
+                  child: TextField(
+                    controller: _search,
+                    decoration: const InputDecoration(
+                      labelText: 'Search venue, city, or room',
+                      prefixIcon: Icon(Icons.search),
+                    ),
+                    onSubmitted: (_) => _loadVenues(),
+                  ),
+                ),
+                SizedBox(
+                  width: 150,
+                  child: TextField(
+                    controller: _minGuests,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Min guests',
+                    ),
+                    onSubmitted: (_) => _loadVenues(),
+                  ),
+                ),
+                FilledButton.icon(
+                  onPressed: _loadingVenues ? null : _loadVenues,
+                  icon: const Icon(Icons.search),
+                  label: const Text('Search venues'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 24),
+        if (_loadingVenues)
+          const LinearProgressIndicator()
+        else if (_venueError != null)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _venueError!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton(
+                    onPressed: _loadVenues,
+                    child: const Text('Try again'),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else if (_venues.isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'No participating venues match your search right now. '
+                'Organization administrators can enable external bookings in '
+                'Organization profile → External Marketplace and per room in Manage rooms.',
+              ),
+            ),
+          )
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final cardWidth = constraints.maxWidth >= 780
+                  ? (constraints.maxWidth - 16) / 2
+                  : constraints.maxWidth;
+
+              return Wrap(
+                spacing: 16,
+                runSpacing: 16,
+                children: _venues
+                    .map(
+                      (venue) => SizedBox(
+                        width: cardWidth,
+                        child: _venueCard(venue),
+                      ),
+                    )
+                    .toList(),
+              );
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _venueCard(MarketRow venue) {
+    final scheme = Theme.of(context).colorScheme;
+    final orgId = venue['organization_id'] as String;
+    final slug = venue['slug'] as String;
+    final name = venue['name'] as String;
+    final address = ((venue['address'] as String?) ?? '').trim();
+    final description = ((venue['description'] as String?) ?? '').trim();
+    final isMember = venue['is_member'] == true;
+    final roomCount = (venue['available_room_count'] as num?)?.toInt() ?? 0;
+    final minRate = (venue['min_hourly_rate_cents'] as num?)?.toInt() ?? 0;
+    final maxCap = (venue['max_capacity'] as num?)?.toInt() ?? 0;
+    final horizon = (venue['booking_horizon_days'] as num?)?.toInt() ?? 30;
+
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          RmMediaImage(
+            organizationId: orgId,
+            kind: 'welcome',
+            height: 160,
+            width: double.infinity,
+            fit: BoxFit.cover,
+            fallback: Container(
+              height: 140,
+              color: scheme.surfaceContainerHighest,
+              alignment: Alignment.center,
+              child: const Icon(Icons.apartment_outlined, size: 48),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      name,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    Chip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text(
+                        isMember ? 'Internal member' : 'Public venue',
+                      ),
+                    ),
+                  ],
+                ),
+                if (address.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    address,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ],
+                if (description.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    description,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Text(
+                  '$roomCount bookable room${roomCount == 1 ? '' : 's'} · '
+                  'Up to $maxCap guests · '
+                  'From ${money(minRate)}/hr · '
+                  'Book up to $horizon days ahead',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: () => context.go('/o/$slug'),
+                  icon: const Icon(Icons.arrow_forward),
+                  label: const Text('Explore rooms & open slots'),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAllBookingsView() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              'My bookings across all venues',
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            IconButton(
+              tooltip: 'Refresh bookings',
+              onPressed:
+                  _loadingBookings || _busyBookingAction ? null : _loadAllMyBookings,
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        if (_loadingBookings)
+          const LinearProgressIndicator()
+        else if (_bookingsError != null)
+          Text(
+            _bookingsError!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          )
+        else if (_myBookings.isEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('You have no bookings yet.'),
+                  const SizedBox(height: 12),
+                  OutlinedButton(
+                    onPressed: () => setState(() => _tab = 0),
+                    child: const Text('Browse venues'),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else
+          for (final booking in _myBookings) _bookingCard(booking),
+      ],
+    );
+  }
+
+  Widget _bookingCard(MarketRow booking) {
+    final start = DateTime.parse(booking['starts_at'] as String);
+    final end = DateTime.parse(booking['ends_at'] as String);
+    final zone = (booking['timezone'] as String?) ?? 'America/Edmonton';
+    final status = booking['status'] as String;
+    final paymentStatus = (booking['payment_status'] as String?) ?? 'not_required';
+    final active = status == 'pending' || status == 'confirmed';
+    final future = start.isAfter(DateTime.now());
+    final orgSlug = (booking['organization_slug'] as String?) ?? '';
+    final equipment = (booking['equipment'] as List? ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+    final priceNote = ((booking['admin_price_note'] as String?) ?? '').trim();
+    final canPay = booking['stripe_charges_enabled'] == true &&
+        active &&
+        future &&
+        ['unpaid', 'pending', 'failed'].contains(paymentStatus) &&
+        ((booking['quoted_total_cents'] as num?) ?? 0) > 0 &&
+        (status == 'confirmed' || paymentStatus == 'pending');
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  booking['title'] as String,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                Chip(label: Text(status.toUpperCase())),
+                if (paymentStatus != 'not_required')
+                  Chip(label: Text('PAYMENT: ${paymentStatus.toUpperCase()}')),
+                if (booking['fee_waived'] == true)
+                  const Chip(label: Text('FEE WAIVED')),
+              ],
+            ),
+            const SizedBox(height: 6),
+            InkWell(
+              onTap: orgSlug.isEmpty ? null : () => context.go('/o/$orgSlug'),
+              child: Text(
+                '${booking['organization_name']} · ${booking['room_name']} · ${booking['attendees']} guests',
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text('${bookingTime(start, zone)} – ${endTime(end, zone)} ($zone)'),
+            if (equipment.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: equipment
+                    .map(
+                      (item) => Chip(
+                        label: Text(
+                          '${item['equipment_name']} (${money((item['line_total_cents'] as num?) ?? 0)})',
+                        ),
+                      ),
+                    )
+                    .toList(),
+              ),
+            ],
+            if (priceNote.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text('Adjustment note: $priceNote'),
+            ],
+            const SizedBox(height: 8),
+            Text(
+              paymentStatus == 'paid'
+                  ? '${money(booking['quoted_total_cents'] as num)} paid'
+                  : '${money(booking['quoted_total_cents'] as num)} total',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            if (active && future) ...[
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                children: [
+                  if (canPay)
+                    FilledButton.icon(
+                      onPressed:
+                          _busyBookingAction ? null : () => _payBooking(booking),
+                      icon: const Icon(Icons.payment_outlined),
+                      label: const Text('Pay with Stripe'),
+                    ),
+                  if (orgSlug.isNotEmpty)
+                    OutlinedButton(
+                      onPressed: () => context.go('/o/$orgSlug'),
+                      child: const Text('Open venue'),
+                    ),
+                  TextButton(
+                    onPressed:
+                        _busyBookingAction ? null : () => _cancelBooking(booking),
+                    child: const Text('Cancel booking'),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

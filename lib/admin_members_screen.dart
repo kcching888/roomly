@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'roomly_logo.dart';
+import 'add_member_dialog.dart';
 import 'roomly_customization.dart';
 
 typedef MemberRow = Map<String, dynamic>;
@@ -61,7 +61,7 @@ class _AdminMembersScreenState extends State<AdminMembersScreen> {
 
     try {
       final members = await _db.rpc(
-        'rm_admin_list_members',
+        'rm_admin_list_members_v2',
         params: {'p_organization_id': widget.organizationId},
       );
 
@@ -94,21 +94,55 @@ class _AdminMembersScreenState extends State<AdminMembersScreen> {
   }
 
   Future<void> _add() async {
-    final message = await showDialog<String>(
+    final added = await showAddMemberDialog(
       context: context,
-      barrierDismissible: false,
-      builder: (_) => _AddMemberForm(
-        organizationId: widget.organizationId,
-        organizationName: widget.organizationName,
-      ),
+      organizationId: widget.organizationId,
+      organizationName: widget.organizationName,
     );
 
-    if (!mounted || message == null) return;
-
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
-
+    if (!mounted || added != true) return;
     await _load();
+  }
+
+  Future<void> _toggleFeeWaived(MemberRow member) async {
+    final userId = member['user_id'] as String;
+    final nextValue = member['fee_waived'] != true;
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+
+    try {
+      await _db.rpc(
+        'rm_admin_set_member_fee_waived',
+        params: {
+          'p_organization_id': widget.organizationId,
+          'p_user_id': userId,
+          'p_fee_waived': nextValue,
+        },
+      );
+
+      if (!mounted) return;
+
+      setState(() => _busy = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            nextValue
+                ? 'Booking fees waived for ${member['email']}.'
+                : '${member['email']} will now be charged per booking.',
+          ),
+        ),
+      );
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = _memberError(error);
+      });
+    }
   }
 
   Future<void> _remove(MemberRow member) async {
@@ -290,9 +324,8 @@ class _AdminMembersScreenState extends State<AdminMembersScreen> {
         appBar: AppBar(
           title: RmBrandTitle(
             organizationId: widget.organizationId,
-            title: 'Members · ${widget.organizationName}',
+            title: 'Internal Customers · ${widget.organizationName}',
           ),
-        
           actions: [
             IconButton(
               tooltip: 'Refresh',
@@ -302,7 +335,10 @@ class _AdminMembersScreenState extends State<AdminMembersScreen> {
           ],
           bottom: TabBar(
             tabs: [
-              Tab(text: 'Members', icon: const Icon(Icons.group_outlined)),
+              const Tab(
+                text: 'Internal customers',
+                icon: Icon(Icons.group_outlined),
+              ),
               Tab(
                 text: 'Requests (${_requests.length})',
                 icon: const Icon(Icons.pending_actions_outlined),
@@ -314,7 +350,7 @@ class _AdminMembersScreenState extends State<AdminMembersScreen> {
             ? FloatingActionButton.extended(
                 onPressed: _loading || _busy ? null : _add,
                 icon: const Icon(Icons.person_add_outlined),
-                label: const Text('Add member'),
+                label: const Text('Create / add customer'),
               )
             : null,
         body: _loading
@@ -322,7 +358,6 @@ class _AdminMembersScreenState extends State<AdminMembersScreen> {
             : Column(
                 children: [
                   if (_busy) const LinearProgressIndicator(),
-
                   Padding(
                     padding: const EdgeInsets.all(16),
                     child: Column(
@@ -331,7 +366,7 @@ class _AdminMembersScreenState extends State<AdminMembersScreen> {
                         Text(
                           _showRequests
                               ? '${_requests.length} pending requests'
-                              : '$memberCount members · '
+                              : '$memberCount internal customers · '
                                     '$adminCount administrators',
                         ),
                         const SizedBox(height: 12),
@@ -346,8 +381,8 @@ class _AdminMembersScreenState extends State<AdminMembersScreen> {
                         ),
                         const SizedBox(height: 8),
                         const Text(
-                          'Names and contact phones are supplied by users '
-                          'and are not verified contact details.',
+                          'Configure whether each internal customer has fees waived '
+                          'or is charged per booking.',
                         ),
                         if (_error != null) ...[
                           const SizedBox(height: 12),
@@ -365,7 +400,6 @@ class _AdminMembersScreenState extends State<AdminMembersScreen> {
                       ],
                     ),
                   ),
-
                   Expanded(
                     child: TabBarView(
                       children: [
@@ -387,7 +421,7 @@ class _AdminMembersScreenState extends State<AdminMembersScreen> {
           _error != null
               ? 'The member list could not be loaded.'
               : _members.isEmpty
-              ? 'No memberships yet.'
+              ? 'No internal customers yet.'
               : 'No matching members.',
         ),
       );
@@ -404,19 +438,38 @@ class _AdminMembersScreenState extends State<AdminMembersScreen> {
         itemBuilder: (context, index) {
           final member = visible[index];
           final isAdmin = member['role'] == 'admin';
+          final feeWaived = member['fee_waived'] == true;
           final name = (member['full_name'] as String? ?? '').trim();
           final email = member['email'] as String? ?? 'No email';
           final phone = (member['contact_phone'] as String? ?? '').trim();
 
           return Card(
+            margin: const EdgeInsets.only(bottom: 10),
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    name.isEmpty ? email : name,
-                    style: Theme.of(context).textTheme.titleMedium,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          name.isEmpty ? email : name,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      Chip(
+                        avatar: Icon(
+                          feeWaived
+                              ? Icons.money_off_csred_outlined
+                              : Icons.payments_outlined,
+                          size: 16,
+                        ),
+                        label: Text(
+                          feeWaived ? 'Fees waived' : 'Charged per booking',
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   SelectableText('Email: $email'),
@@ -431,7 +484,22 @@ class _AdminMembersScreenState extends State<AdminMembersScreen> {
                     children: [
                       Chip(
                         label: Text(
-                          isAdmin ? 'Administrator' : '${member['role']}',
+                          isAdmin ? 'Administrator' : 'Internal customer',
+                        ),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed:
+                            _busy ? null : () => _toggleFeeWaived(member),
+                        icon: Icon(
+                          feeWaived
+                              ? Icons.payments_outlined
+                              : Icons.money_off_csred_outlined,
+                          size: 18,
+                        ),
+                        label: Text(
+                          feeWaived
+                              ? 'Switch to charge per booking'
+                              : 'Waive booking fees',
                         ),
                       ),
                       if (member['role'] == 'member')
@@ -525,151 +593,6 @@ class _AdminMembersScreenState extends State<AdminMembersScreen> {
             ),
           );
         },
-      ),
-    );
-  }
-}
-
-class _AddMemberForm extends StatefulWidget {
-  const _AddMemberForm({
-    required this.organizationId,
-    required this.organizationName,
-  });
-
-  final String organizationId;
-  final String organizationName;
-
-  @override
-  State<_AddMemberForm> createState() => _AddMemberFormState();
-}
-
-class _AddMemberFormState extends State<_AddMemberForm> {
-  final _email = TextEditingController();
-
-  bool _saving = false;
-  String? _error;
-
-  @override
-  void dispose() {
-    _email.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    if (_saving) return;
-
-    final email = _email.text.trim();
-
-    if (email.isEmpty || !email.contains('@')) {
-      setState(() => _error = 'Enter an email address.');
-      return;
-    }
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Add member?'),
-        content: Text(
-          'Organization: ${widget.organizationName}\n'
-          'Existing account email: $email\n'
-          'Role: Member',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Confirm'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true || !mounted) return;
-
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-
-    try {
-      final result = await Supabase.instance.client.rpc(
-        'rm_admin_add_member_by_email',
-        params: {'p_organization_id': widget.organizationId, 'p_email': email},
-      );
-
-      if (!mounted) return;
-
-      Navigator.pop(context, result as String);
-    } catch (error) {
-      if (!mounted) return;
-
-      setState(() {
-        _saving = false;
-        _error = _memberError(error);
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return PopScope(
-      canPop: !_saving,
-      child: AlertDialog(
-        title: const Text('Add existing member'),
-        content: SizedBox(
-          width: 460,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Organization: ${widget.organizationName}'),
-              const SizedBox(height: 12),
-              const Text(
-                'The person must already have a Roomly account. '
-                'Existing administrator roles will not be changed.',
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _email,
-                enabled: !_saving,
-                keyboardType: TextInputType.emailAddress,
-                autocorrect: false,
-                enableSuggestions: false,
-                decoration: const InputDecoration(labelText: 'Email'),
-                onSubmitted: (_) => _save(),
-              ),
-              if (_saving) ...[
-                const Padding(
-                  padding: EdgeInsets.only(top: 12),
-                  child: LinearProgressIndicator(),
-                ),
-              ],
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Text(
-                    _error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: _saving ? null : () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: _saving ? null : _save,
-            child: Text(_saving ? 'Adding…' : 'Review'),
-          ),
-        ],
       ),
     );
   }

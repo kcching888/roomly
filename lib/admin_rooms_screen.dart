@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'admin_service.dart';
 import 'room_equipment_screen.dart';
+import 'room_rate_rules_screen.dart';
 import 'roomly_customization.dart';
 
 class AdminRoomsScreen extends StatefulWidget {
@@ -183,6 +184,7 @@ class _AdminRoomsScreenState extends State<AdminRoomsScreen> {
   Widget _roomCard(AdminRow room) {
     final active = room['active'] == true;
     final approval = room['requires_approval'] == true;
+    final allowExternal = room['allow_external_bookings'] == true;
     final rate = room['hourly_rate_cents'] as num;
 
     return Card(
@@ -200,8 +202,24 @@ class _AdminRoomsScreenState extends State<AdminRoomsScreen> {
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                 ),
-                Chip(
-                  label: Text(active ? 'Active' : 'Inactive'),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    Chip(
+                      avatar: Icon(
+                        allowExternal ? Icons.public : Icons.lock_outline,
+                        size: 16,
+                      ),
+                      label: Text(
+                        allowExternal
+                            ? 'External & Internal'
+                            : 'Internal only',
+                      ),
+                    ),
+                    Chip(
+                      label: Text(active ? 'Active' : 'Inactive'),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -216,7 +234,7 @@ class _AdminRoomsScreenState extends State<AdminRoomsScreen> {
               children: [
                 Text('Up to ${room['capacity']} guests'),
                 Text(
-                  '${NumberFormat.currency(
+                  'Base ${NumberFormat.currency(
                     locale: 'en_CA',
                     symbol: 'CA\$',
                   ).format(rate / 100)} / hour',
@@ -254,6 +272,22 @@ class _AdminRoomsScreenState extends State<AdminRoomsScreen> {
                       : () => _openRoomForm(room),
                   icon: const Icon(Icons.edit_outlined),
                   label: const Text('Edit'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _saving
+                      ? null
+                      : () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => RoomRateRulesScreen(
+                                roomId: room['id'] as String,
+                                roomName: room['name'] as String,
+                                baseHourlyRateCents: rate.toInt(),
+                              ),
+                            ),
+                          ),
+                  icon: const Icon(Icons.schedule_outlined),
+                  label: const Text('Rate schedule'),
                 ),
                 OutlinedButton.icon(
                   onPressed: _saving
@@ -314,6 +348,7 @@ class _RoomFormDialogState extends State<RoomFormDialog> {
   late TimeOfDay _opens;
   late TimeOfDay _closes;
   late bool _requiresApproval;
+  late bool _allowExternalBookings;
 
   bool _saving = false;
   String? _error;
@@ -359,6 +394,7 @@ class _RoomFormDialogState extends State<RoomFormDialog> {
       const TimeOfDay(hour: 22, minute: 0),
     );
     _requiresApproval = room?['requires_approval'] != false;
+    _allowExternalBookings = room?['allow_external_bookings'] == true;
   }
 
   TimeOfDay _parseTime(dynamic value, TimeOfDay fallback) {
@@ -458,37 +494,22 @@ class _RoomFormDialogState extends State<RoomFormDialog> {
     });
 
     try {
-      if (widget.existingRoom == null) {
-        await _adminService.createRoom(
-          organizationId: widget.organizationId,
-          name: name,
-          description: _description.text.trim(),
-          location: _location.text.trim(),
-          capacity: capacity,
-          hourlyRateCents: (rate * 100).round(),
-          amenities: amenities,
-          requiresApproval: _requiresApproval,
-          setupMinutes: setup,
-          cleanupMinutes: cleanup,
-          opensAt: _timeText(_opens),
-          closesAt: _timeText(_closes),
-        );
-      } else {
-        await _adminService.updateRoom(
-          roomId: widget.existingRoom!['id'] as String,
-          name: name,
-          description: _description.text.trim(),
-          location: _location.text.trim(),
-          capacity: capacity,
-          hourlyRateCents: (rate * 100).round(),
-          amenities: amenities,
-          requiresApproval: _requiresApproval,
-          setupMinutes: setup,
-          cleanupMinutes: cleanup,
-          opensAt: _timeText(_opens),
-          closesAt: _timeText(_closes),
-        );
-      }
+      await _adminService.saveRoom(
+        organizationId: widget.organizationId,
+        roomId: widget.existingRoom?['id'] as String?,
+        name: name,
+        description: _description.text.trim(),
+        location: _location.text.trim(),
+        capacity: capacity,
+        hourlyRateCents: (rate * 100).round(),
+        amenities: amenities,
+        requiresApproval: _requiresApproval,
+        allowExternalBookings: _allowExternalBookings,
+        setupMinutes: setup,
+        cleanupMinutes: cleanup,
+        opensAt: _timeText(_opens),
+        closesAt: _timeText(_closes),
+      );
 
       if (!mounted) return;
 
@@ -555,7 +576,7 @@ class _RoomFormDialogState extends State<RoomFormDialog> {
                     ),
                   ),
                   SizedBox(
-                    width: 170,
+                    width: 190,
                     child: TextField(
                       controller: _hourlyRate,
                       keyboardType:
@@ -563,7 +584,7 @@ class _RoomFormDialogState extends State<RoomFormDialog> {
                         decimal: true,
                       ),
                       decoration: const InputDecoration(
-                        labelText: 'Hourly rate (CAD)',
+                        labelText: 'Base hourly rate (CAD)',
                         prefixText: 'CA\$ ',
                       ),
                     ),
@@ -630,6 +651,20 @@ class _RoomFormDialogState extends State<RoomFormDialog> {
                     ? null
                     : (value) {
                         setState(() => _requiresApproval = value);
+                      },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Eligible for external customer bookings'),
+                subtitle: const Text(
+                  'Allows public / non-member customers to discover and book this room '
+                  'when external bookings are enabled for the organization.',
+                ),
+                value: _allowExternalBookings,
+                onChanged: _saving
+                    ? null
+                    : (value) {
+                        setState(() => _allowExternalBookings = value);
                       },
               ),
               if (_error != null) ...[

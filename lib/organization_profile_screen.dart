@@ -30,6 +30,10 @@ class _OrganizationProfileScreenState
   final _phone = TextEditingController();
   final _website = TextEditingController();
   final _address = TextEditingController();
+  final _bookingHorizonDays = TextEditingController(text: '30');
+  final _termsAndConditions = TextEditingController();
+  final _termsContactEmail = TextEditingController();
+
   final _taxLabel = TextEditingController();
   final _taxRate = TextEditingController();
   final _taxNumber = TextEditingController();
@@ -64,6 +68,9 @@ class _OrganizationProfileScreenState
   ];
 
   String _timezone = '';
+  bool _allowExternalBookings = false;
+  bool _requireTermsForInternal = false;
+
   String _province = 'AB';
   bool _taxEnabled = false;
   bool _pstEnabled = false;
@@ -93,6 +100,9 @@ class _OrganizationProfileScreenState
     _phone.dispose();
     _website.dispose();
     _address.dispose();
+    _bookingHorizonDays.dispose();
+    _termsAndConditions.dispose();
+    _termsContactEmail.dispose();
     _taxLabel.dispose();
     _taxRate.dispose();
     _taxNumber.dispose();
@@ -135,6 +145,14 @@ class _OrganizationProfileScreenState
       _phone.text = profile['phone'] as String;
       _website.text = profile['website'] as String;
       _address.text = profile['address'] as String;
+
+      final horizon = (profile['booking_horizon_days'] as num?)?.toInt() ?? 30;
+      _bookingHorizonDays.text = '$horizon';
+      _termsAndConditions.text =
+          (profile['terms_and_conditions'] as String?) ?? '';
+      _termsContactEmail.text =
+          (profile['terms_contact_email'] as String?) ?? '';
+
       _taxLabel.text = (profile['tax_label'] as String?) ?? 'GST';
       final rateBps = (profile['tax_rate_bps'] as num?)?.toInt() ?? 500;
       _taxRate.text = (rateBps / 100).toString();
@@ -147,6 +165,8 @@ class _OrganizationProfileScreenState
 
       setState(() {
         _timezone = profile['timezone'] as String;
+        _allowExternalBookings = profile['allow_external_bookings'] == true;
+        _requireTermsForInternal = profile['require_terms_for_internal'] == true;
         _province = (profile['province'] as String?) ?? 'AB';
         _taxEnabled = profile['tax_enabled'] == true;
         _pstEnabled = profile['pst_enabled'] == true;
@@ -170,6 +190,14 @@ class _OrganizationProfileScreenState
   Future<void> _saveProfile() async {
     if (_saving || !_formKey.currentState!.validate()) return;
 
+    final horizon = int.tryParse(_bookingHorizonDays.text.trim());
+    if (horizon == null || horizon < 1 || horizon > 365) {
+      setState(() {
+        _error = 'Advance booking window must be between 1 and 365 days.';
+      });
+      return;
+    }
+
     setState(() {
       _saving = true;
       _error = null;
@@ -179,7 +207,7 @@ class _OrganizationProfileScreenState
       final savedName = _name.text.trim();
 
       await _db.rpc(
-        'rm_admin_update_organization_profile',
+        'rm_admin_save_organization_profile',
         params: {
           'p_organization_id': widget.organizationId,
           'p_name': savedName,
@@ -188,12 +216,16 @@ class _OrganizationProfileScreenState
           'p_phone': _phone.text.trim(),
           'p_website': _website.text.trim(),
           'p_address': _address.text.trim(),
+          'p_allow_external_bookings': _allowExternalBookings,
+          'p_booking_horizon_days': horizon,
+          'p_require_terms_for_internal': _requireTermsForInternal,
+          'p_terms_and_conditions': _termsAndConditions.text.trim(),
+          'p_terms_contact_email': _termsContactEmail.text.trim(),
         },
       );
 
       if (!mounted) return;
 
-      // Return the saved name so the home screen can update its selector.
       Navigator.pop<String>(context, savedName);
     } catch (error) {
       if (!mounted) return;
@@ -387,6 +419,112 @@ class _OrganizationProfileScreenState
         _stripeError = _errorMessage(error);
       });
     }
+  }
+
+  Widget _bookingRulesAndTermsSection() {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 20),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'External Marketplace, Booking Window & Terms',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Control external customer access, how many days ahead customers '
+              'can discover and book slots, and your organization Terms & Conditions.',
+            ),
+            const SizedBox(height: 12),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Accept bookings from external (public) customers'),
+              subtitle: const Text(
+                'Lists this organization in the Roomly Marketplace. Individual rooms '
+                'still control their own external eligibility in Manage rooms.',
+              ),
+              value: _allowExternalBookings,
+              onChanged: _saving
+                  ? null
+                  : (value) => setState(() => _allowExternalBookings = value),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _bookingHorizonDays,
+              enabled: !_saving,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Advance booking window (days)',
+                helperText:
+                    'Default is 30 days. Customers can explore open slots and place '
+                    'bookings up to this many days ahead (1 to 365).',
+                border: OutlineInputBorder(),
+              ),
+              validator: (value) {
+                final parsed = int.tryParse((value ?? '').trim());
+                if (parsed == null || parsed < 1 || parsed > 365) {
+                  return 'Enter a number between 1 and 365.';
+                }
+                return null;
+              },
+            ),
+            const Divider(height: 28),
+            Text(
+              'Terms & Conditions (T&C)',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'When provided, external customers must agree to these Terms & '
+              'Conditions before booking, and a copy with your T&C contact email '
+              'is included in booking confirmation and receipt emails.',
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _termsAndConditions,
+              enabled: !_saving,
+              maxLength: 20000,
+              minLines: 5,
+              maxLines: 10,
+              decoration: const InputDecoration(
+                labelText: 'Organization Terms & Conditions',
+                hintText:
+                    'Enter cancellation rules, facility usage policies, damage liability, etc.',
+                alignLabelWithHint: true,
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _termsContactEmail,
+              enabled: !_saving,
+              maxLength: 254,
+              keyboardType: TextInputType.emailAddress,
+              decoration: const InputDecoration(
+                labelText: 'T&C contact email (optional)',
+                helperText:
+                    'Shown with Terms & Conditions in confirmation emails. '
+                    'Defaults to your organization Contact email if left blank.',
+                counterText: '',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Also require internal members to agree to T&C'),
+              value: _requireTermsForInternal,
+              onChanged: _saving
+                  ? null
+                  : (value) => setState(() => _requireTermsForInternal = value),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _stripeSection() {
@@ -749,8 +887,8 @@ class _OrganizationProfileScreenState
                               ),
                               const SizedBox(height: 8),
                               const Text(
-                                'Update the name and contact information '
-                                'for this organization.',
+                                'Update the name, contact details, booking rules, '
+                                'and Terms & Conditions for this organization.',
                               ),
                               const SizedBox(height: 24),
 
@@ -800,7 +938,9 @@ class _OrganizationProfileScreenState
                                     'Managed by the platform administrator. '
                                     'Existing bookings keep their stored timestamps.',
                               ),
-                              const SizedBox(height: 20),
+                              const SizedBox(height: 24),
+
+                              _bookingRulesAndTermsSection(),
 
                               if (_error != null) ...[
                                 Text(
@@ -855,7 +995,7 @@ class _OrganizationProfileScreenState
                                     label: Text(
                                       _saving
                                           ? 'Saving…'
-                                          : 'Save profile',
+                                          : 'Save profile & booking rules',
                                     ),
                                   ),
                                 ],

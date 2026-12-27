@@ -95,7 +95,7 @@ class _RoomEquipmentScreenState extends State<RoomEquipmentScreen> {
 
     try {
       await _db.rpc(
-        'rm_admin_save_room_equipment',
+        'rm_admin_upsert_room_equipment',
         params: {
           'p_room_id': widget.roomId,
           'p_equipment_id': item['id'],
@@ -103,6 +103,8 @@ class _RoomEquipmentScreenState extends State<RoomEquipmentScreen> {
           'p_description': item['description'],
           'p_hourly_rate_cents': item['hourly_rate_cents'],
           'p_active': makeActive,
+          'p_mandatory_for_internal': item['mandatory_for_internal'] == true,
+          'p_mandatory_for_external': item['mandatory_for_external'] == true,
         },
       );
 
@@ -207,8 +209,8 @@ class _RoomEquipmentScreenState extends State<RoomEquipmentScreen> {
                     child: Padding(
                       padding: EdgeInsets.all(24),
                       child: Text(
-                        'No equipment yet. Add items such as a projector '
-                        'or microphone that members can rent with this room.',
+                        'No equipment yet. Add items such as a projector, '
+                        'microphone, or mandatory setup package for this room.',
                       ),
                     ),
                   )
@@ -222,6 +224,17 @@ class _RoomEquipmentScreenState extends State<RoomEquipmentScreen> {
   Widget _card(EquipmentRow item) {
     final active = item['active'] == true;
     final description = (item['description'] as String?) ?? '';
+    final mandatoryInternal = item['mandatory_for_internal'] == true;
+    final mandatoryExternal = item['mandatory_for_external'] == true;
+
+    String? mandatoryLabel;
+    if (mandatoryInternal && mandatoryExternal) {
+      mandatoryLabel = 'Mandatory: Internal & External';
+    } else if (mandatoryExternal) {
+      mandatoryLabel = 'Mandatory: External customers';
+    } else if (mandatoryInternal) {
+      mandatoryLabel = 'Mandatory: Internal customers';
+    }
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -238,7 +251,14 @@ class _RoomEquipmentScreenState extends State<RoomEquipmentScreen> {
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
-                Chip(label: Text(active ? 'Active' : 'Inactive')),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    if (mandatoryLabel != null)
+                      Chip(label: Text(mandatoryLabel)),
+                    Chip(label: Text(active ? 'Active' : 'Inactive')),
+                  ],
+                ),
               ],
             ),
             const SizedBox(height: 4),
@@ -289,6 +309,8 @@ class _EquipmentFormDialogState extends State<_EquipmentFormDialog> {
   late final TextEditingController _description;
   late final TextEditingController _rate;
   late bool _active;
+  late bool _mandatoryInternal;
+  late bool _mandatoryExternal;
 
   bool _saving = false;
   String? _error;
@@ -308,6 +330,8 @@ class _EquipmentFormDialogState extends State<_EquipmentFormDialog> {
           : ((item['hourly_rate_cents'] as num) / 100).toStringAsFixed(2),
     );
     _active = item?['active'] != false;
+    _mandatoryInternal = item?['mandatory_for_internal'] == true;
+    _mandatoryExternal = item?['mandatory_for_external'] == true;
   }
 
   @override
@@ -344,7 +368,7 @@ class _EquipmentFormDialogState extends State<_EquipmentFormDialog> {
 
     try {
       await Supabase.instance.client.rpc(
-        'rm_admin_save_room_equipment',
+        'rm_admin_upsert_room_equipment',
         params: {
           'p_room_id': widget.roomId,
           'p_equipment_id': widget.item?['id'],
@@ -352,6 +376,8 @@ class _EquipmentFormDialogState extends State<_EquipmentFormDialog> {
           'p_description': _description.text.trim(),
           'p_hourly_rate_cents': (rate * 100).round(),
           'p_active': _active,
+          'p_mandatory_for_internal': _mandatoryInternal,
+          'p_mandatory_for_external': _mandatoryExternal,
         },
       );
 
@@ -375,7 +401,7 @@ class _EquipmentFormDialogState extends State<_EquipmentFormDialog> {
     return AlertDialog(
       title: Text(editing ? 'Edit equipment' : 'Add equipment'),
       content: SizedBox(
-        width: 460,
+        width: 480,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -387,7 +413,7 @@ class _EquipmentFormDialogState extends State<_EquipmentFormDialog> {
                 maxLength: 100,
                 decoration: const InputDecoration(
                   labelText: 'Name',
-                  hintText: 'For example: Projector',
+                  hintText: 'For example: Projector or AV Supervisor Package',
                 ),
               ),
               const SizedBox(height: 12),
@@ -420,6 +446,35 @@ class _EquipmentFormDialogState extends State<_EquipmentFormDialog> {
                 onChanged: _saving
                     ? null
                     : (value) => setState(() => _active = value),
+              ),
+              const Divider(height: 20),
+              Text(
+                'Mandatory booking requirement',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const Text('Mandatory for internal customers'),
+                subtitle: const Text(
+                  'Automatically included and locked when internal members book this room.',
+                ),
+                value: _mandatoryInternal,
+                onChanged: _saving
+                    ? null
+                    : (v) => setState(() => _mandatoryInternal = v ?? false),
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const Text('Mandatory for external customers'),
+                subtitle: const Text(
+                  'Automatically included and locked when external public customers book this room.',
+                ),
+                value: _mandatoryExternal,
+                onChanged: _saving
+                    ? null
+                    : (v) => setState(() => _mandatoryExternal = v ?? false),
               ),
               if (_error != null) ...[
                 const SizedBox(height: 8),

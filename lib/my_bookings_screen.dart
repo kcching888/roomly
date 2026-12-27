@@ -2,11 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'roomly_logo.dart';
 import 'roomly_customization.dart';
 
 class MyBookingsScreen extends StatefulWidget {
-  const MyBookingsScreen({super.key});
+  const MyBookingsScreen({super.key, this.organizationId});
+
+  final String? organizationId;
 
   @override
   State<MyBookingsScreen> createState() => _MyBookingsScreenState();

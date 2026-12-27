@@ -89,6 +89,34 @@ function emailFooterHtml(): string {
   `;
 }
 
+function termsSectionHtml(payload: Record<string, unknown>): string {
+  const termsText = String(payload.terms_snapshot ?? "").trim();
+  if (!termsText) return "";
+
+  const timezone = (payload.timezone as string | undefined) ?? "America/Edmonton";
+  const acceptedAt = payload.terms_accepted_at as string | undefined;
+  const contactEmail = String(
+    payload.terms_contact_email ?? payload.organization_email ?? "",
+  ).trim();
+
+  return `
+    <div style="margin:16px 0; padding:14px 16px; border:1px solid #dedad0; border-radius:8px; background:#f4f3ee;">
+      <h3 style="margin:0 0 8px 0; font-size:14px; color:#1f1e1b;">Terms &amp; Conditions</h3>
+      <div style="font-size:12.5px; line-height:1.5; color:#33312d; white-space:pre-wrap; max-height:none;">${escapeHtml(termsText)}</div>
+      ${
+        acceptedAt
+          ? `<p style="margin:10px 0 0 0; font-size:11.5px; color:#5c5a55;">Agreed on ${escapeHtml(bookingTime(acceptedAt, timezone))} (${escapeHtml(timezone)}).</p>`
+          : ""
+      }
+      ${
+        contactEmail
+          ? `<p style="margin:6px 0 0 0; font-size:12px; color:#1f1e1b;">Questions regarding these Terms &amp; Conditions? Contact <a href="mailto:${escapeHtml(contactEmail)}" style="color:#01696F;">${escapeHtml(contactEmail)}</a>.</p>`
+          : ""
+      }
+    </div>
+  `;
+}
+
 function invoiceTableHtml(
   payload: Record<string, unknown>,
   { heading, totalLabel }: { heading: string; totalLabel: string },
@@ -102,6 +130,15 @@ function invoiceTableHtml(
   const subtotalCents = Number(
     payload.subtotal_cents ?? payload.quoted_total_cents ?? 0,
   );
+  const originalSubtotalCents = Number(
+    payload.original_subtotal_cents ?? subtotalCents,
+  );
+  const hasAdminOverride =
+    payload.admin_override_subtotal_cents !== null &&
+    payload.admin_override_subtotal_cents !== undefined;
+  const adminPriceNote = String(payload.admin_price_note ?? "").trim();
+  const feeWaived = payload.fee_waived === true;
+
   const taxCents = Number(payload.tax_cents ?? 0);
   const taxLabel = escapeHtml(payload.tax_label ?? "GST");
   const taxBps = Number(payload.tax_rate_bps ?? 0);
@@ -113,7 +150,7 @@ function invoiceTableHtml(
   const province = escapeHtml(payload.province ?? "");
   const totalCents = Number(payload.quoted_total_cents ?? subtotalCents);
 
-  if (totalCents <= 0) return "";
+  if (totalCents <= 0 && !feeWaived && !hasAdminOverride) return "";
 
   const bookingId = escapeHtml(payload.booking_id ?? "");
   const orgAddress = String(payload.organization_address ?? "").trim();
@@ -127,18 +164,39 @@ function invoiceTableHtml(
   `;
 
   let lines = "";
-  if (roomCents > 0) {
-    lines += row(`${roomName} rental`, money(roomCents));
-  }
-  if (equipment.length > 0) {
-    for (const eq of equipment) {
+  if (hasAdminOverride) {
+    if (originalSubtotalCents > 0 && originalSubtotalCents !== subtotalCents) {
       lines += row(
-        `Equipment: ${escapeHtml(eq.name ?? "Item")}`,
-        money(eq.line_total_cents ?? 0),
+        `Original calculated subtotal (${roomName})`,
+        `<span style="text-decoration:line-through; color:#77746d;">${money(originalSubtotalCents)}</span>`,
       );
     }
-  } else if (equipmentTotalCents > 0) {
-    lines += row("Equipment rental", money(equipmentTotalCents));
+    const noteSuffix = adminPriceNote
+      ? ` <span style="font-size:12px; color:#5c5a55;">(${escapeHtml(adminPriceNote)})</span>`
+      : "";
+    lines += row(
+      `Adjusted booking subtotal${noteSuffix}`,
+      money(subtotalCents),
+    );
+  } else if (feeWaived && totalCents === 0) {
+    lines += row(
+      `${roomName} booking (Internal member — fee waived)`,
+      money(0),
+    );
+  } else {
+    if (roomCents > 0) {
+      lines += row(`${roomName} rental`, money(roomCents));
+    }
+    if (equipment.length > 0) {
+      for (const eq of equipment) {
+        lines += row(
+          `Equipment: ${escapeHtml(eq.name ?? "Item")}`,
+          money(eq.line_total_cents ?? 0),
+        );
+      }
+    } else if (equipmentTotalCents > 0) {
+      lines += row("Equipment rental", money(equipmentTotalCents));
+    }
   }
 
   if (taxCents > 0 || pstCents > 0) {
@@ -250,6 +308,7 @@ function bodyFor(eventType: string, payload: Record<string, unknown>) {
         ${schedule}
         ${invoiceTableHtml(payload, { heading: "Booking Quote", totalLabel: "Estimated total (CAD)" })}
         <p>The organization administrator will review the request.</p>
+        ${termsSectionHtml(payload)}
       `;
 
     case "booking_approved": {
@@ -259,8 +318,12 @@ function bodyFor(eventType: string, payload: Record<string, unknown>) {
         <p>Your booking for <strong>${title}</strong> is ${needsPayment ? "approved and awaiting payment" : "confirmed"}.</p>
         <p><strong>Room:</strong> ${room}</p>
         ${schedule}
-        ${needsPayment ? invoiceTableHtml(payload, { heading: "Invoice", totalLabel: "Total due (CAD)" }) : ""}
+        ${invoiceTableHtml(payload, {
+          heading: needsPayment ? "Invoice" : "Booking Confirmation Summary",
+          totalLabel: needsPayment ? "Total due (CAD)" : "Total (CAD)",
+        })}
         ${needsPayment ? `<p>Open <strong>My bookings</strong> in Roomly and click <strong>Pay with Stripe</strong> to complete payment: <a href="${link}">${link}</a></p>` : ""}
+        ${termsSectionHtml(payload)}
       `;
     }
 
@@ -273,6 +336,7 @@ function bodyFor(eventType: string, payload: Record<string, unknown>) {
         ${paidAt ? `<p><strong>Paid on:</strong> ${bookingTime(paidAt, timezone)}</p>` : ""}
         ${invoiceTableHtml(payload, { heading: "Payment Receipt", totalLabel: "Total paid (CAD)" })}
         <p><a href="${link}">View in My bookings</a></p>
+        ${termsSectionHtml(payload)}
       `;
     }
 
@@ -312,6 +376,7 @@ function bodyFor(eventType: string, payload: Record<string, unknown>) {
         <p><strong>Room:</strong> ${room}</p>
         ${schedule}
         ${invoiceTableHtml(payload, { heading: "Updated Booking Summary", totalLabel: "Total (CAD)" })}
+        ${termsSectionHtml(payload)}
       `;
 
     case "booking_reminder":

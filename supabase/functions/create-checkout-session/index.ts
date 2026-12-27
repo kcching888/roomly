@@ -64,7 +64,8 @@ Deno.serve(async (req: Request) => {
       .from("rm_bookings")
       .select(
         "id, organization_id, room_id, user_id, title, status, starts_at, ends_at, " +
-          "subtotal_cents, tax_cents, pst_cents, equipment_total_cents, quoted_total_cents, payment_status",
+          "subtotal_cents, tax_cents, pst_cents, equipment_total_cents, quoted_total_cents, " +
+          "admin_override_subtotal_cents, admin_price_note, payment_status",
       )
       .eq("id", bookingId)
       .single();
@@ -94,10 +95,13 @@ Deno.serve(async (req: Request) => {
     }
 
     const subtotalCents = Number(
-      booking.subtotal_cents || booking.quoted_total_cents || 0,
+      booking.subtotal_cents ?? booking.quoted_total_cents ?? 0,
     );
     const equipmentTotalCents = Number(booking.equipment_total_cents || 0);
     const roomCents = Math.max(0, subtotalCents - equipmentTotalCents);
+    const hasAdminOverride = booking.admin_override_subtotal_cents !== null &&
+      booking.admin_override_subtotal_cents !== undefined;
+    const adminPriceNote = String(booking.admin_price_note ?? "").trim();
 
     if (subtotalCents <= 0) {
       return jsonResponse({ error: "This booking has no amount due." }, 400);
@@ -136,35 +140,60 @@ Deno.serve(async (req: Request) => {
     const stripeTaxEnabled = !builtInTaxEnabled && Boolean(org.stripe_tax_enabled);
     const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] = [];
 
-    if (roomCents > 0) {
+    if (hasAdminOverride) {
+      const equipNames = (equipmentRows ?? [])
+        .map((e) => e.equipment_name)
+        .filter(Boolean);
+      const descParts = [
+        booking.title,
+        ...(equipNames.length > 0
+          ? [`Includes: ${equipNames.join(", ")}`]
+          : []),
+        ...(adminPriceNote.length > 0 ? [`Note: ${adminPriceNote}`] : []),
+      ];
       lineItems.push({
         quantity: 1,
         price_data: {
           currency: "cad",
-          unit_amount: roomCents,
+          unit_amount: subtotalCents,
           ...(stripeTaxEnabled ? { tax_behavior: "exclusive" } : {}),
           product_data: {
-            name: `${room?.name ?? "Room"} rental`,
-            description: booking.title,
+            name: `${room?.name ?? "Room"} booking (adjusted charge)`,
+            description: descParts.join(" · "),
           },
         },
       });
-    }
+    } else {
+      if (roomCents > 0) {
+        lineItems.push({
+          quantity: 1,
+          price_data: {
+            currency: "cad",
+            unit_amount: roomCents,
+            ...(stripeTaxEnabled ? { tax_behavior: "exclusive" } : {}),
+            product_data: {
+              name: `${room?.name ?? "Room"} rental`,
+              description: booking.title,
+            },
+          },
+        });
+      }
 
-    for (const eq of equipmentRows ?? []) {
-      const amount = Number(eq.line_total_cents || 0);
-      if (amount <= 0) continue;
-      lineItems.push({
-        quantity: 1,
-        price_data: {
-          currency: "cad",
-          unit_amount: amount,
-          ...(stripeTaxEnabled ? { tax_behavior: "exclusive" } : {}),
-          product_data: {
-            name: `Equipment: ${eq.equipment_name}`,
+      for (const eq of equipmentRows ?? []) {
+        const amount = Number(eq.line_total_cents || 0);
+        if (amount <= 0) continue;
+        lineItems.push({
+          quantity: 1,
+          price_data: {
+            currency: "cad",
+            unit_amount: amount,
+            ...(stripeTaxEnabled ? { tax_behavior: "exclusive" } : {}),
+            product_data: {
+              name: `Equipment: ${eq.equipment_name}`,
+            },
           },
-        },
-      });
+        });
+      }
     }
 
     if (org.tax_enabled) {
