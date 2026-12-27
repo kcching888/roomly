@@ -135,7 +135,7 @@ class AdminService {
     required DateTime day,
   }) async {
     final result = await _db.rpc(
-      'rm_admin_day_schedule',
+      'rm_admin_day_schedule_v2',
       params: {
         'p_organization_id': organizationId,
         'p_day': DateFormat('yyyy-MM-dd').format(day),
@@ -143,6 +143,29 @@ class AdminService {
     );
 
     return _rows(result);
+  }
+
+  Future<List<AdminRow>> monthSchedule({
+    required String organizationId,
+    required DateTime month,
+  }) async {
+    final result = await _db.rpc(
+      'rm_admin_month_schedule_v2',
+      params: {
+        'p_organization_id': organizationId,
+        'p_month': DateFormat('yyyy-MM-dd').format(month),
+      },
+    );
+
+    return _rows(result);
+  }
+
+  Future<AdminRow> getBookingPartyDetails(String bookingId) async {
+    final result = await _db.rpc(
+      'rm_get_booking_party_details',
+      params: {'p_booking_id': bookingId},
+    );
+    return Map<String, dynamic>.from(result as Map);
   }
 
   Future<String> adminCreateBooking({

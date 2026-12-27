@@ -4,8 +4,16 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import 'admin_service.dart';
-import 'roomly_logo.dart';
 import 'roomly_customization.dart';
+
+String _formatPartyLabel(Map<String, dynamic> booking) {
+  final name = ((booking['booked_by_name'] as String?) ?? '').trim();
+  final email = ((booking['booked_by_email'] as String?) ?? '').trim();
+  if (name.isNotEmpty && email.isNotEmpty) return '$name ($email)';
+  if (email.isNotEmpty) return email;
+  if (name.isNotEmpty) return name;
+  return 'Unknown';
+}
 
 class AdminMonthCalendarScreen extends StatefulWidget {
   const AdminMonthCalendarScreen({
@@ -28,8 +36,7 @@ class AdminMonthCalendarScreen extends StatefulWidget {
       _AdminMonthCalendarScreenState();
 }
 
-class _AdminMonthCalendarScreenState
-    extends State<AdminMonthCalendarScreen> {
+class _AdminMonthCalendarScreenState extends State<AdminMonthCalendarScreen> {
   final _db = Supabase.instance.client;
 
   late DateTime _month;
@@ -75,6 +82,31 @@ class _AdminMonthCalendarScreenState
     return DateTime(now.year, now.month, now.day);
   }
 
+  tz.TZDateTime _toFacilityTime(String iso) {
+    return tz.TZDateTime.from(
+      DateTime.parse(iso),
+      tz.getLocation(widget.timezone),
+    );
+  }
+
+  String _compactTime(tz.TZDateTime dt) {
+    final minute = dt.minute;
+    final hour12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final suffix = dt.hour < 12 ? 'a' : 'p';
+    return minute == 0
+        ? '$hour12$suffix'
+        : '$hour12:${minute.toString().padLeft(2, '0')}$suffix';
+  }
+
+  String _slotRange(Map<String, dynamic> booking, {bool compact = false}) {
+    final start = _toFacilityTime(booking['booking_starts_at'] as String);
+    final end = _toFacilityTime(booking['booking_ends_at'] as String);
+    if (compact) {
+      return '${_compactTime(start)}–${_compactTime(end)}';
+    }
+    return '${DateFormat.jm().format(start)}–${DateFormat.jm().format(end)}';
+  }
+
   Future<void> _loadMonth() async {
     final requestId = ++_requestId;
     final requestedMonth = _month;
@@ -86,20 +118,15 @@ class _AdminMonthCalendarScreenState
     });
 
     try {
-      final result = await _db.rpc(
-        'rm_admin_month_schedule',
-        params: {
-          'p_organization_id': widget.organizationId,
-          'p_month': _dateKey(requestedMonth),
-        },
+      final result = await AdminService(_db).monthSchedule(
+        organizationId: widget.organizationId,
+        month: requestedMonth,
       );
 
       final days = <String, Map<String, dynamic>>{};
 
-      for (final item in result as List) {
-        final row = Map<String, dynamic>.from(item as Map);
+      for (final row in result) {
         final day = DateTime.parse(row['booking_day'] as String);
-
         days[_dateKey(day)] = row;
       }
 
@@ -114,9 +141,7 @@ class _AdminMonthCalendarScreenState
 
       setState(() {
         _loading = false;
-        _error = error is PostgrestException
-            ? error.message
-            : error.toString();
+        _error = error is PostgrestException ? error.message : error.toString();
       });
     }
   }
@@ -157,9 +182,14 @@ class _AdminMonthCalendarScreenState
         organizationId: widget.organizationId,
         day: day,
       );
-      final bookings = schedule.where((row) => row['booking_id'] != null).toList()
-        ..sort((a, b) => DateTime.parse(a['booking_starts_at'] as String)
-            .compareTo(DateTime.parse(b['booking_starts_at'] as String)));
+      final bookings = schedule
+          .where((row) => row['booking_id'] != null)
+          .toList()
+        ..sort(
+          (a, b) => DateTime.parse(a['booking_starts_at'] as String).compareTo(
+            DateTime.parse(b['booking_starts_at'] as String),
+          ),
+        );
       if (!mounted) return;
       if (bookings.isEmpty) {
         Navigator.pop<DateTime>(context, day);
@@ -184,23 +214,22 @@ class _AdminMonthCalendarScreenState
                 Expanded(
                   child: ListView.separated(
                     itemCount: bookings.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    separatorBuilder: (_, _) => const Divider(height: 1),
                     itemBuilder: (_, index) {
                       final booking = bookings[index];
-                      final start = tz.TZDateTime.from(
-                        DateTime.parse(booking['booking_starts_at'] as String),
-                        tz.getLocation(widget.timezone),
-                      );
-                      final end = tz.TZDateTime.from(
-                        DateTime.parse(booking['booking_ends_at'] as String),
-                        tz.getLocation(widget.timezone),
-                      );
+                      final status =
+                          (booking['booking_status'] as String?) ?? '';
+                      final approverEmail =
+                          ((booking['approver_email'] as String?) ?? '').trim();
+                      final details = <String>[
+                        '${booking['room_name']} · ${_slotRange(booking)} (${status.toUpperCase()})',
+                        'Booked by: ${_formatPartyLabel(booking)}',
+                        if (approverEmail.isNotEmpty)
+                          'Approved by: $approverEmail',
+                      ];
                       return ListTile(
                         title: Text('${booking['booking_title']}'),
-                        subtitle: Text(
-                          "${booking['room_name']}\n"
-                          '${DateFormat.jm().format(start)} – ${DateFormat.jm().format(end)}',
-                        ),
+                        subtitle: Text(details.join('\n')),
                         isThreeLine: true,
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => Navigator.pop(sheetContext, booking),
@@ -231,32 +260,39 @@ class _AdminMonthCalendarScreenState
     final scheme = Theme.of(context).colorScheme;
     final data = _days[_dateKey(day)];
 
-    final pending =
-        (data?['pending_count'] as num?)?.toInt() ?? 0;
-
-    final confirmed =
-        (data?['confirmed_count'] as num?)?.toInt() ?? 0;
-
+    final pending = (data?['pending_count'] as num?)?.toInt() ?? 0;
+    final confirmed = (data?['confirmed_count'] as num?)?.toInt() ?? 0;
     final total = pending + confirmed;
+    final dayBookings = (data?['bookings'] as List? ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+
     final isToday = _dateKey(day) == _dateKey(_facilityToday());
 
-    final tooltip =
-        '${DateFormat('EEEE, MMMM d').format(day)}\n'
-        '$confirmed confirmed · $pending pending\n'
-        'Click to open day schedule';
+    final tooltipLines = <String>[
+      DateFormat('EEEE, MMMM d').format(day),
+      '$confirmed confirmed · $pending pending',
+      for (final b in dayBookings) ...[
+        '• ${b['room_name']} · ${_slotRange(b)} (${b['booking_status']}) — ${_formatPartyLabel(b)}'
+            '${((b['approver_email'] as String?) ?? '').trim().isNotEmpty ? ' · Approved by ${b['approver_email']}' : ''}',
+      ],
+      'Click to open day schedule',
+    ];
+
+    final maxVisible = compact ? 2 : 3;
+    final visibleBookings = dayBookings.take(maxVisible).toList();
+    final remainingCount = dayBookings.length - visibleBookings.length;
 
     return Tooltip(
-      message: tooltip,
+      message: tooltipLines.join('\n'),
       child: Material(
         color: total > 0
-            ? scheme.primaryContainer.withValues(alpha: 0.35)
+            ? scheme.primaryContainer.withValues(alpha: 0.25)
             : scheme.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
           side: BorderSide(
-            color: isToday
-                ? scheme.primary
-                : scheme.outlineVariant,
+            color: isToday ? scheme.primary : scheme.outlineVariant,
             width: isToday ? 2 : 1,
           ),
         ),
@@ -264,50 +300,94 @@ class _AdminMonthCalendarScreenState
         child: InkWell(
           onTap: () => _selectDay(day),
           child: Padding(
-            padding: EdgeInsets.all(compact ? 5 : 10),
+            padding: EdgeInsets.all(compact ? 4 : 8),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '${day.day}',
-                  style: TextStyle(
-                    fontSize: compact ? 12 : 15,
-                    fontWeight: isToday
-                        ? FontWeight.w800
-                        : FontWeight.w600,
-                    color: isToday
-                        ? scheme.primary
-                        : scheme.onSurface,
+                Row(
+                  children: [
+                    Text(
+                      '${day.day}',
+                      style: TextStyle(
+                        fontSize: compact ? 12 : 14,
+                        fontWeight: isToday ? FontWeight.w800 : FontWeight.w600,
+                        color: isToday ? scheme.primary : scheme.onSurface,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (total > 0)
+                      Container(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: compact ? 4 : 6,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: pending > 0
+                              ? scheme.tertiaryContainer
+                              : scheme.primaryContainer,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '$total',
+                          style: TextStyle(
+                            fontSize: compact ? 10 : 11,
+                            fontWeight: FontWeight.w700,
+                            color: pending > 0
+                                ? scheme.onTertiaryContainer
+                                : scheme.onPrimaryContainer,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final b in visibleBookings)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 3),
+                          padding: EdgeInsets.symmetric(
+                            horizontal: compact ? 3 : 5,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: b['booking_status'] == 'pending'
+                                ? scheme.tertiaryContainer
+                                : scheme.primaryContainer,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            compact
+                                ? '${_slotRange(b, compact: true)} ${b['room_name']}'
+                                : '${b['room_name']} · ${_slotRange(b, compact: true)}',
+                            maxLines: compact ? 1 : 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: compact ? 9.5 : 11,
+                              height: 1.15,
+                              fontWeight: FontWeight.w600,
+                              color: b['booking_status'] == 'pending'
+                                  ? scheme.onTertiaryContainer
+                                  : scheme.onPrimaryContainer,
+                            ),
+                          ),
+                        ),
+                      if (remainingCount > 0)
+                        Text(
+                          '+$remainingCount more',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: compact ? 9.5 : 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.primary,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-                const Spacer(),
-
-                if (total > 0)
-                  Text(
-                    compact
-                        ? '$total'
-                        : '$total ${total == 1 ? 'booking' : 'bookings'}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: compact ? 12 : 13,
-                      fontWeight: FontWeight.w600,
-                      color: scheme.primary,
-                    ),
-                  ),
-
-                if (pending > 0) ...[
-                  const SizedBox(height: 3),
-                  Text(
-                    compact ? '${pending}p' : '$pending pending',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: compact ? 10 : 11,
-                      color: scheme.tertiary,
-                    ),
-                  ),
-                ],
               ],
             ),
           ),
@@ -331,7 +411,7 @@ class _AdminMonthCalendarScreenState
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final compact = constraints.maxWidth < 600;
+        final compact = constraints.maxWidth < 760;
 
         return Column(
           children: [
@@ -340,7 +420,7 @@ class _AdminMonthCalendarScreenState
                 return Expanded(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
-                      vertical: 10,
+                      vertical: 8,
                     ),
                     child: Text(
                       name,
@@ -354,16 +434,14 @@ class _AdminMonthCalendarScreenState
                 );
               }).toList(),
             ),
-
             Expanded(
               child: GridView.builder(
                 padding: const EdgeInsets.only(bottom: 16),
-                gridDelegate:
-                    SliverGridDelegateWithFixedCrossAxisCount(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 7,
-                  mainAxisExtent: compact ? 86 : 110,
-                  crossAxisSpacing: compact ? 4 : 8,
-                  mainAxisSpacing: compact ? 4 : 8,
+                  mainAxisExtent: compact ? 112 : 162,
+                  crossAxisSpacing: compact ? 3 : 6,
+                  mainAxisSpacing: compact ? 3 : 6,
                 ),
                 itemCount: cellCount,
                 itemBuilder: (context, index) {
@@ -415,7 +493,6 @@ class _AdminMonthCalendarScreenState
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
-
             Wrap(
               spacing: 8,
               runSpacing: 4,
@@ -441,16 +518,13 @@ class _AdminMonthCalendarScreenState
                 ),
               ],
             ),
-
             const SizedBox(height: 4),
             Text(
-              'Event counts · ${widget.timezone}\n'
-              'Tap a date, then choose a booking to locate it. '
-              'On small screens, “p” means pending.',
+              'Booked rooms and timeslots · ${widget.timezone}\n'
+              'Hover or tap any date to view booking party and approver details.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 8),
-
             Expanded(
               child: _loading
                   ? const Center(
@@ -466,9 +540,7 @@ class _AdminMonthCalendarScreenState
                                   _error!,
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .error,
+                                    color: Theme.of(context).colorScheme.error,
                                   ),
                                 ),
                                 const SizedBox(height: 12),

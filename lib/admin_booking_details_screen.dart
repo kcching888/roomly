@@ -42,6 +42,7 @@ class _AdminBookingDetailsScreenState
   bool _isPaid = false;
 
   Map<String, dynamic>? _liveBooking;
+  Map<String, dynamic>? _partyDetails;
   List<Map<String, dynamic>> _equipmentOptions = [];
   Set<String> _selectedEquipment = {};
   Set<String> _originalEquipment = {};
@@ -86,8 +87,21 @@ class _AdminBookingDetailsScreenState
   Future<void> _loadInitial() async {
     await Future.wait([
       _loadBookingRecord(),
+      _loadPartyDetails(),
       _loadEquipment(initial: true),
     ]);
+  }
+
+  Future<void> _loadPartyDetails() async {
+    try {
+      final details = await _adminService.getBookingPartyDetails(
+        widget.booking['booking_id'] as String,
+      );
+      if (!mounted) return;
+      setState(() => _partyDetails = details);
+    } catch (_) {
+      // Non-fatal fallback.
+    }
   }
 
   Future<void> _loadBookingRecord() async {
@@ -499,6 +513,52 @@ class _AdminBookingDetailsScreenState
                 'Terms & Conditions agreed: '
                 '${DateFormat.yMMMd().add_jm().format(DateTime.parse(termsAccepted).toLocal())}',
                 style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+            if (_partyDetails != null ||
+                widget.booking['booked_by_email'] != null) ...[
+              const SizedBox(height: 8),
+              Builder(
+                builder: (context) {
+                  final name = ((_partyDetails?['booked_by_name'] ??
+                              widget.booking['booked_by_name'])
+                          as String? ??
+                      '')
+                      .trim();
+                  final email = ((_partyDetails?['booked_by_email'] ??
+                              widget.booking['booked_by_email'])
+                          as String? ??
+                      '')
+                      .trim();
+                  final approverEmail = ((_partyDetails?['approver_email'] ??
+                              widget.booking['approver_email'])
+                          as String? ??
+                      '')
+                      .trim();
+                  final approvedAtRaw = (_partyDetails?['approved_at'] ??
+                      widget.booking['approved_at']) as String?;
+                  final partyText = name.isNotEmpty && email.isNotEmpty
+                      ? '$name ($email)'
+                      : (email.isNotEmpty ? email : name);
+
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (partyText.isNotEmpty)
+                        SelectableText('Booked by: $partyText'),
+                      if (approverEmail.isNotEmpty)
+                        SelectableText(
+                          'Approved by: $approverEmail'
+                          '${approvedAtRaw != null ? ' · ${DateFormat.yMMMd().add_jm().format(DateTime.parse(approvedAtRaw).toLocal())}' : ''}',
+                        )
+                      else if (row['status'] == 'pending')
+                        Text(
+                          'Approver: Pending approval',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                    ],
+                  );
+                },
               ),
             ],
             const SizedBox(height: 12),

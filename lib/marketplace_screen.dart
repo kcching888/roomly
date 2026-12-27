@@ -593,6 +593,30 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
             ),
             const SizedBox(height: 6),
             Text('${bookingTime(start, zone)} – ${endTime(end, zone)} ($zone)'),
+            if (((booking['booked_by_name'] as String?) ?? '').trim().isNotEmpty ||
+                ((booking['booked_by_email'] as String?) ?? '').trim().isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Builder(
+                builder: (context) {
+                  final name = ((booking['booked_by_name'] as String?) ?? '').trim();
+                  final email = ((booking['booked_by_email'] as String?) ?? '').trim();
+                  final label = name.isNotEmpty && email.isNotEmpty
+                      ? '$name ($email)'
+                      : (email.isNotEmpty ? email : name);
+                  return Text(
+                    'Booked by: $label',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  );
+                },
+              ),
+            ],
+            if (((booking['approver_email'] as String?) ?? '').trim().isNotEmpty) ...[
+              const SizedBox(height: 2),
+              Text(
+                'Approved by: ${(booking['approver_email'] as String).trim()}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
             if (equipment.isNotEmpty) ...[
               const SizedBox(height: 8),
               Wrap(

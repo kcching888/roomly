@@ -961,21 +961,25 @@ class _BookingHomeState extends State<BookingHome> {
 
     if (user == null || organization == null) return [];
 
-    var query = db
-        .from('rm_bookings')
-        .select(
-          '*, rm_rooms(name), '
-          'rm_booking_equipment(equipment_name, hourly_rate_cents, line_total_cents)',
-        )
-        .eq('organization_id', organization['id']);
-
-    if (!admin) {
-      query = query.eq('user_id', user.id);
-    }
-
-    final data = await query.order('starts_at', ascending: false).limit(100);
+    final data = await db.rpc(
+      'rm_list_organization_bookings',
+      params: {
+        'p_organization_id': organization['id'],
+        'p_admin': admin && _admin,
+        'p_limit': 100,
+      },
+    );
 
     return rows(data);
+  }
+
+  String _bookingPartyLabel(Row booking) {
+    final name = ((booking['booked_by_name'] as String?) ?? '').trim();
+    final email = ((booking['booked_by_email'] as String?) ?? '').trim();
+    if (name.isNotEmpty && email.isNotEmpty) return '$name ($email)';
+    if (email.isNotEmpty) return email;
+    if (name.isNotEmpty) return name;
+    return '';
   }
 
   Future<bool> _editManagedBooking(Row booking) async {
@@ -1950,6 +1954,24 @@ class _BookingHomeState extends State<BookingHome> {
           '${booking['booking_customer_type'] == 'external' ? ' · External' : ''}',
           style: TextStyle(fontSize: 16, height: 1.45, color: scheme.onSurfaceVariant),
         ),
+        if (_bookingPartyLabel(booking).isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(
+            'Booked by: ${_bookingPartyLabel(booking)}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+          ),
+        ],
+        if (((booking['approver_email'] as String?) ?? '').trim().isNotEmpty) ...[
+          const SizedBox(height: 1),
+          Text(
+            'Approved by: ${(booking['approver_email'] as String).trim()}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+          ),
+        ],
         if (equipment.isNotEmpty) ...[
           const SizedBox(height: 2),
           Text(
@@ -2140,6 +2162,22 @@ class _BookingHomeState extends State<BookingHome> {
                         ),
                         const SizedBox(height: 8),
                         Text('$roomName · ${booking['attendees']} guests'),
+                        if (_bookingPartyLabel(booking).isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            'Booked by: ${_bookingPartyLabel(booking)}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                        if (((booking['approver_email'] as String?) ?? '')
+                            .trim()
+                            .isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            'Approved by: ${(booking['approver_email'] as String).trim()}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
                         const SizedBox(height: 8),
                         Text(
                           '${bookingTime(start, _zone)}'

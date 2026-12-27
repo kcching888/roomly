@@ -410,7 +410,11 @@ Future<void> _openBookingDetails(AdminRow booking) async {
                   )}',
                 ),
                 const SizedBox(height: 8),
-                Text('Booked by: ${booking['booked_by_email']}'),
+                Text('Booked by: ${_formatParty(booking)}'),
+                if (((booking['approver_email'] as String?) ?? '').trim().isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text('Approved by: ${booking['approver_email']}'),
+                ],
               ],
             ),
           ),
@@ -550,7 +554,9 @@ Future<void> _openBookingDetails(AdminRow booking) async {
                         Text(
                           "Located: ${_focusedBooking!['booking_title']} · "
                           "${_focusedBooking!['room_name']} · "
-                          '${DateFormat.jm().format(_compactFacilityTime(_focusedBooking!["booking_starts_at"] as String))}',
+                          '${DateFormat.jm().format(_compactFacilityTime(_focusedBooking!["booking_starts_at"] as String))}'
+                          ' · Booked by: ${_formatParty(_focusedBooking!)}'
+                          '${((_focusedBooking!['approver_email'] as String?) ?? '').trim().isNotEmpty ? ' · Approved by: ${_focusedBooking!['approver_email']}' : ''}',
                           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                             fontWeight: FontWeight.w600,
                           ),
@@ -693,6 +699,15 @@ Future<void> _openBookingDetails(AdminRow booking) async {
       ),
     );
   }
+
+String _formatParty(AdminRow booking) {
+  final name = ((booking['booked_by_name'] as String?) ?? '').trim();
+  final email = ((booking['booked_by_email'] as String?) ?? '').trim();
+  if (name.isNotEmpty && email.isNotEmpty) return '$name ($email)';
+  if (email.isNotEmpty) return email;
+  if (name.isNotEmpty) return name;
+  return 'Unknown';
+}
 
 String _compactHourLabel(int hour) {
   if (hour == 0 || hour == 24) return '12a';
@@ -981,13 +996,23 @@ Widget _compactTimelineBooking(
       '${DateFormat.jm().format(start)}–'
       '${DateFormat.jm().format(end)}';
 
+  final partyLabel = _formatParty(booking);
+  final approverEmail = ((booking['approver_email'] as String?) ?? '').trim();
+  final tooltipLines = [
+    title,
+    timeLabel,
+    status.toUpperCase(),
+    'Booked by: $partyLabel',
+    if (approverEmail.isNotEmpty) 'Approved by: $approverEmail',
+  ];
+
   return Positioned(
     left: left,
     width: width,
     top: 7,
     bottom: 7,
     child: Tooltip(
-      message: '$title\n$timeLabel\n$status',
+      message: tooltipLines.join('\n'),
       child: Material(
         color: background,
         shape: RoundedRectangleBorder(
@@ -1029,8 +1054,8 @@ Widget _compactTimelineBooking(
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 16,
-                        height: 1.35,
+                        fontSize: 15,
+                        height: 1.25,
                         fontWeight: FontWeight.w600,
                         color: foreground,
                       ),
@@ -1042,9 +1067,33 @@ Widget _compactTimelineBooking(
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 14,
-                          height: 1.35,
+                          fontSize: 13,
+                          height: 1.25,
                           color: foreground,
+                        ),
+                      ),
+
+                    if (constraints.maxWidth >= 140)
+                      Text(
+                        'By: $partyLabel',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          height: 1.2,
+                          color: foreground.withValues(alpha: 0.9),
+                        ),
+                      ),
+
+                    if (constraints.maxWidth >= 160 && approverEmail.isNotEmpty)
+                      Text(
+                        'Approved: $approverEmail',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          height: 1.2,
+                          color: foreground.withValues(alpha: 0.85),
                         ),
                       ),
                   ],
