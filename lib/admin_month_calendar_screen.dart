@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import 'admin_service.dart';
+import 'canadian_holidays.dart';
 import 'roomly_customization.dart';
 
 String _formatPartyLabel(Map<String, dynamic> booking) {
@@ -24,6 +25,7 @@ class AdminMonthCalendarScreen extends StatefulWidget {
     required this.initialDay,
     this.onBookingSelected,
     this.myBookingsOnly = false,
+    this.province,
   });
 
   final String organizationId;
@@ -32,6 +34,7 @@ class AdminMonthCalendarScreen extends StatefulWidget {
   final DateTime initialDay;
   final ValueChanged<Map<String, dynamic>>? onBookingSelected;
   final bool myBookingsOnly;
+  final String? province;
 
   @override
   State<AdminMonthCalendarScreen> createState() =>
@@ -342,9 +345,14 @@ class _AdminMonthCalendarScreenState extends State<AdminMonthCalendarScreen> {
         .toList();
 
     final isToday = _dateKey(day) == _dateKey(_facilityToday());
+    final isSunday = day.weekday == DateTime.sunday;
+    final holidayName = canadianHolidayName(day, provinceCode: widget.province);
+    final isRedDate = isSunday || holidayName != null;
+    final redColor = Colors.red.shade700;
 
     final tooltipLines = <String>[
       DateFormat('EEEE, MMMM d').format(day),
+      if (holidayName != null) 'Canadian Holiday: $holidayName',
       '$confirmed confirmed · $pending pending',
       for (final b in dayBookings) ...[
         '• ${b['room_name']} · ${_slotRange(b)} (${b['booking_status']}) — ${_formatPartyLabel(b)}'
@@ -384,8 +392,12 @@ class _AdminMonthCalendarScreenState extends State<AdminMonthCalendarScreen> {
                       '${day.day}',
                       style: TextStyle(
                         fontSize: compact ? 12 : 14,
-                        fontWeight: isToday ? FontWeight.w800 : FontWeight.w600,
-                        color: isToday ? scheme.primary : scheme.onSurface,
+                        fontWeight: (isToday || isRedDate)
+                            ? FontWeight.w800
+                            : FontWeight.w600,
+                        color: isRedDate
+                            ? redColor
+                            : (isToday ? scheme.primary : scheme.onSurface),
                       ),
                     ),
                     const Spacer(),
@@ -414,6 +426,19 @@ class _AdminMonthCalendarScreenState extends State<AdminMonthCalendarScreen> {
                       ),
                   ],
                 ),
+                if (holidayName != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    holidayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: compact ? 8.5 : 10,
+                      fontWeight: FontWeight.w600,
+                      color: redColor,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 4),
                 Expanded(
                   child: Column(
@@ -495,6 +520,7 @@ class _AdminMonthCalendarScreenState extends State<AdminMonthCalendarScreen> {
           children: [
             Row(
               children: weekdays.map((name) {
+                final isSun = name == 'Sun';
                 return Expanded(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
@@ -503,9 +529,10 @@ class _AdminMonthCalendarScreenState extends State<AdminMonthCalendarScreen> {
                     child: Text(
                       name,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w700,
+                        color: isSun ? Colors.red.shade700 : null,
                       ),
                     ),
                   ),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:timezone/timezone.dart' as tz;
+import 'package:url_launcher/url_launcher.dart';
 
 import 'roomly_customization.dart';
 
@@ -20,12 +21,14 @@ class AvailabilitySlotExplorer extends StatefulWidget {
     required this.horizonDays,
     required this.guestsController,
     required this.onChooseSlot,
+    this.organizationAddress = '',
   });
 
   final String organizationId;
   final String timezone;
   final int horizonDays;
   final TextEditingController guestsController;
+  final String organizationAddress;
   final Future<void> Function(
     SlotRow room,
     DateTime startUtc,
@@ -515,6 +518,49 @@ class _AvailabilitySlotExplorerState extends State<AvailabilitySlotExplorer> {
                   ].join(' · '),
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
+                if (widget.organizationAddress.trim().isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.location_on_outlined,
+                        size: 16,
+                        color: scheme.primary,
+                      ),
+                      Text(
+                        widget.organizationAddress.trim(),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: () {
+                          final query = Uri.encodeComponent(
+                            widget.organizationAddress.trim(),
+                          );
+                          launchUrl(
+                            Uri.parse(
+                              'https://www.google.com/maps/search/?api=1&query=$query',
+                            ),
+                            mode: LaunchMode.externalApplication,
+                          );
+                        },
+                        icon: const Icon(Icons.map_outlined, size: 16),
+                        label: const Text('Google Maps'),
+                      ),
+                    ],
+                  ),
+                ],
                 if (rateRules.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Wrap(

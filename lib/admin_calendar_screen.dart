@@ -19,11 +19,13 @@ class AdminCalendarScreen extends StatefulWidget {
     required this.organizationId,
     required this.organizationName,
     required this.timezone,
+    this.province,
   });
 
   final String organizationId;
   final String organizationName;
   final String timezone;
+  final String? province;
 
   @override
   State<AdminCalendarScreen> createState() => _AdminCalendarScreenState();
@@ -162,6 +164,7 @@ static const double _compactMinimumHourWidth = 112;
         organizationId: widget.organizationId,
         organizationName: widget.organizationName,
         timezone: widget.timezone,
+        province: widget.province,
         initialDay: _selectedDay,
         onBookingSelected: (booking) {
           _requestedBookingId = booking['booking_id'];

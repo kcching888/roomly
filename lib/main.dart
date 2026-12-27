@@ -868,6 +868,7 @@ class _BookingHomeState extends State<BookingHome> {
           organizationId: organization['id'] as String,
           organizationName: organization['name'] as String,
           timezone: _zone,
+          province: organization['province'] as String?,
         ),
       ),
     );
@@ -885,6 +886,7 @@ class _BookingHomeState extends State<BookingHome> {
           organizationId: organization['id'] as String,
           organizationName: organization['name'] as String,
           timezone: _zone,
+          province: organization['province'] as String?,
           initialDay: DateTime(now.year, now.month, now.day),
           myBookingsOnly: true,
         ),
@@ -1629,6 +1631,8 @@ class _BookingHomeState extends State<BookingHome> {
             timezone: _zone,
             horizonDays: _bookingHorizonDays,
             guestsController: _guests,
+            organizationAddress:
+                ((_bookingContext?['address'] as String?) ?? '').trim(),
             onChooseSlot: _chooseSlotFromExplorer,
           )
         else ...[
@@ -1804,6 +1808,55 @@ class _BookingHomeState extends State<BookingHome> {
   room['location'] as String,
   style: Theme.of(context).textTheme.bodyMedium,
 ),
+              if (((_bookingContext?['address'] as String?) ?? '')
+                  .trim()
+                  .isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Builder(
+                  builder: (context) {
+                    final orgAddress =
+                        (_bookingContext!['address'] as String).trim();
+                    return Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.location_on_outlined,
+                          size: 16,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                        Text(
+                          orgAddress,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: () {
+                            final query = Uri.encodeComponent(orgAddress);
+                            launchUrl(
+                              Uri.parse(
+                                'https://www.google.com/maps/search/?api=1&query=$query',
+                              ),
+                              mode: LaunchMode.externalApplication,
+                            );
+                          },
+                          icon: const Icon(Icons.map_outlined, size: 16),
+                          label: const Text('Google Maps'),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ],
               const SizedBox(height: 12),
               Text(
   room['description'] as String,

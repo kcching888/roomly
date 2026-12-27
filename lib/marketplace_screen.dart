@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'main.dart';
 import 'roomly_customization.dart';
@@ -450,9 +451,43 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
                 ),
                 if (address.isNotEmpty) ...[
                   const SizedBox(height: 6),
-                  Text(
-                    address,
-                    style: Theme.of(context).textTheme.bodyMedium,
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.location_on_outlined,
+                        size: 16,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      Text(
+                        address,
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: () {
+                          final query = Uri.encodeComponent(address);
+                          launchUrl(
+                            Uri.parse(
+                              'https://www.google.com/maps/search/?api=1&query=$query',
+                            ),
+                            mode: LaunchMode.externalApplication,
+                          );
+                        },
+                        icon: const Icon(Icons.map_outlined, size: 16),
+                        label: const Text('Google Maps'),
+                      ),
+                    ],
                   ),
                 ],
                 if (description.isNotEmpty) ...[
