@@ -260,6 +260,10 @@ function subjectFor(eventType: string, payload: Record<string, unknown>) {
       return `Payment receipt & booking confirmed · ${organization}`;
     case "payment_refunded":
       return `Payment refunded · ${organization}`;
+    case "welcome_external_customer":
+      return `Welcome to Roomly!`;
+    case "internal_member_added":
+      return `Welcome to ${organization} · Internal member account ready`;
     default:
       return `Roomly update · ${organization}`;
   }
@@ -387,6 +391,43 @@ function bodyFor(eventType: string, payload: Record<string, unknown>) {
         ${schedule}
       `;
 
+    case "welcome_external_customer": {
+      const customerName = escapeHtml(payload.customer_name ?? "");
+      return `
+        <p>${customerName ? `Hi <strong>${customerName}</strong>,` : "Welcome!"}</p>
+        <p>Your <strong>Roomly</strong> account has been created successfully.</p>
+        <p>With your account, you can browse participating venues, explore available room time slots, select optional equipment, and book rooms across any public organization on Roomly.</p>
+        <p><a href="${appUrl}" style="display:inline-block; padding:10px 18px; background:#01696F; color:#ffffff; text-decoration:none; border-radius:6px; font-weight:600;">Explore venues on Roomly</a></p>
+      `;
+    }
+
+    case "internal_member_added": {
+      const memberName = escapeHtml(payload.member_name ?? "");
+      const feeWaived = payload.fee_waived === true;
+      const isNew = payload.created_new_account === true;
+      const setupMode = String(payload.setup_mode ?? "password");
+      const orgEmail = String(payload.organization_email ?? "").trim();
+
+      return `
+        <p>${memberName ? `Hi <strong>${memberName}</strong>,` : "Hello,"}</p>
+        <p>An administrator has added you as an <strong>internal member</strong> of <strong>${organization}</strong> on Roomly.</p>
+        <div style="margin:14px 0; padding:12px 16px; border:1px solid #dedad0; border-radius:8px; background:#faf9f5; font-size:14px;">
+          <div><strong>Organization:</strong> ${organization}</div>
+          <div><strong>Email:</strong> ${escapeHtml(payload.member_email ?? "")}</div>
+          <div><strong>Booking fee policy:</strong> ${feeWaived ? "Fees waived (CA$0.00 default)" : "Charged per booking"}</div>
+        </div>
+        ${
+          isNew
+            ? (setupMode === "invite"
+                ? `<p>Please check for your invitation email link to set your password and activate your sign-in.</p>`
+                : `<p>Your account is ready immediately. Sign in using your email and the initial password provided by your administrator (we recommend changing it after signing in).</p>`)
+            : `<p>Your existing Roomly account now has internal member access to <strong>${organization}</strong>.</p>`
+        }
+        <p><a href="${link}" style="display:inline-block; padding:10px 18px; background:#01696F; color:#ffffff; text-decoration:none; border-radius:6px; font-weight:600;">Open ${organization}</a></p>
+        ${orgEmail ? `<p style="font-size:12px; color:#5c5a55;">Questions? Contact <a href="mailto:${escapeHtml(orgEmail)}" style="color:#01696F;">${escapeHtml(orgEmail)}</a>.</p>` : ""}
+      `;
+    }
+
     default:
       return `<p>You have a Roomly update for ${organization}.</p>`;
   }
@@ -445,12 +486,14 @@ Deno.serve(async (req: Request) => {
     }
   }
 
+  const batchLimit = mailtrapSandboxInboxId ? 10 : 25;
+
   const { data: queued, error: queueError } = await supabase
     .from("rm_notification_queue")
     .select("*")
     .eq("status", "queued")
     .order("created_at")
-    .limit(25);
+    .limit(batchLimit);
 
   if (queueError) {
     return new Response(JSON.stringify({ error: queueError.message }), {
@@ -506,7 +549,7 @@ Deno.serve(async (req: Request) => {
       sent += 1;
 
       if (mailtrapSandboxInboxId) {
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        await new Promise((resolve) => setTimeout(resolve, 4500));
       }
     } catch (error) {
       const errMsg = error instanceof Error ? error.message : String(error);
@@ -524,7 +567,7 @@ Deno.serve(async (req: Request) => {
       failed += 1;
 
       if (isRateLimited) {
-        await new Promise((resolve) => setTimeout(resolve, 2000));
+        await new Promise((resolve) => setTimeout(resolve, 6000));
       }
     }
   }

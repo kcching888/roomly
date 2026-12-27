@@ -126,6 +126,7 @@ Deno.serve(async (req: Request) => {
             user_metadata: {
               full_name: fullName,
               contact_phone: contactPhone,
+              created_by_admin: true,
             },
           });
 
@@ -151,6 +152,7 @@ Deno.serve(async (req: Request) => {
             data: {
               full_name: fullName,
               contact_phone: contactPhone,
+              created_by_admin: true,
             },
             redirectTo,
           });
@@ -241,6 +243,39 @@ Deno.serve(async (req: Request) => {
       } else {
         message = `Existing Roomly account (${email}) added as an internal member of ${org.name} (${feeLabel}).`;
       }
+
+      // Queue welcome / onboarding email for the newly added internal member.
+      const { data: branding } = await adminClient
+        .from("rm_branding")
+        .select("logo_path")
+        .eq("organization_id", organizationId)
+        .maybeSingle();
+
+      const { data: profile } = await adminClient
+        .from("rm_organization_profiles")
+        .select("contact_email")
+        .eq("organization_id", organizationId)
+        .maybeSingle();
+
+      await adminClient.from("rm_notification_queue").insert({
+        organization_id: organizationId,
+        event_type: "internal_member_added",
+        recipient_email: email,
+        recipient_user_id: targetUserId,
+        related_table: "rm_memberships",
+        related_id: targetUserId,
+        payload: {
+          organization_name: org.name,
+          organization_slug: org.slug ?? "",
+          organization_logo_path: branding?.logo_path ?? "",
+          organization_email: profile?.contact_email ?? "",
+          member_name: fullName,
+          member_email: email,
+          fee_waived: feeWaived,
+          created_new_account: createdNewAccount,
+          setup_mode: mode,
+        },
+      });
     }
 
     return jsonResponse({
