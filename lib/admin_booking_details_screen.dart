@@ -33,7 +33,9 @@ class _AdminBookingDetailsScreenState
   late final TextEditingController _titleController;
   late final TextEditingController _attendeesController;
   final _overrideSubtotalController = TextEditingController();
+  final _discountPercentController = TextEditingController();
   final _priceNoteController = TextEditingController();
+  String? _lastAutoPriceNote;
 
   late String _selectedRoomId;
   late String _selectedStatus;
@@ -186,6 +188,7 @@ class _AdminBookingDetailsScreenState
     _titleController.dispose();
     _attendeesController.dispose();
     _overrideSubtotalController.dispose();
+    _discountPercentController.dispose();
     _priceNoteController.dispose();
     super.dispose();
   }
@@ -248,6 +251,58 @@ class _AdminBookingDetailsScreenState
         _endsAt = newValue;
       }
     });
+  }
+
+  void _setAutoPriceNote(String note) {
+    final current = _priceNoteController.text.trim();
+    if (current.isEmpty || current == _lastAutoPriceNote) {
+      _priceNoteController.text = note;
+      _lastAutoPriceNote = note;
+    }
+  }
+
+  String _formatPercent(double pct) {
+    final rounded = pct.roundToDouble();
+    return (pct - rounded).abs() < 0.001
+        ? rounded.toInt().toString()
+        : pct.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+  }
+
+  void _applyDiscountPercent([double? presetPct]) {
+    if (_overridingCharge || _saving || _refunding || _isPaid) return;
+
+    final row = _liveBooking;
+    if (row == null) return;
+
+    final pct = presetPct ??
+        double.tryParse(_discountPercentController.text.trim());
+    if (pct == null || pct < 0 || pct > 100) {
+      setState(() {
+        _error = 'Enter a valid discount percentage between 0 and 100.';
+      });
+      return;
+    }
+
+    final baseSubtotalCents = ((row['original_subtotal_cents'] as num?) ??
+            (row['subtotal_cents'] as num?) ??
+            0)
+        .toInt();
+    final discountedCents =
+        (baseSubtotalCents * (100.0 - pct) / 100.0).round().clamp(
+              0,
+              baseSubtotalCents,
+            );
+    final pctLabel = _formatPercent(pct);
+
+    _discountPercentController.text = pctLabel;
+    _overrideSubtotalController.text =
+        (discountedCents / 100).toStringAsFixed(2);
+    _setAutoPriceNote(
+      pct >= 100
+          ? 'Fee waived by admin (all items including equipment)'
+          : '$pctLabel% discount applied (room & equipment)',
+    );
+    _applyChargeOverride(explicitCents: discountedCents);
   }
 
   Future<void> _applyChargeOverride({
@@ -562,7 +617,9 @@ class _AdminBookingDetailsScreenState
               ),
             ],
             const SizedBox(height: 12),
-            Text('System-calculated pre-tax subtotal: ${_money(origSubtotal)}'),
+            Text(
+              'System-calculated pre-tax subtotal (room & equipment): ${_money(origSubtotal)}',
+            ),
             Text('Current pre-tax subtotal: ${_money(subtotal)}'),
             if (tax > 0 || pst > 0)
               Text('Taxes: ${_money(tax + pst)}'),
@@ -572,9 +629,13 @@ class _AdminBookingDetailsScreenState
             ),
             if (!_isPaid) ...[
               const Divider(height: 24),
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Expanded(
+                  SizedBox(
+                    width: 220,
                     child: TextField(
                       controller: _overrideSubtotalController,
                       enabled: !_overridingCharge && !_saving,
@@ -587,19 +648,58 @@ class _AdminBookingDetailsScreenState
                       ),
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  SizedBox(
+                    width: 120,
+                    child: TextField(
+                      controller: _discountPercentController,
+                      enabled: !_overridingCharge && !_saving,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Discount %',
+                        suffixText: '%',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                  OutlinedButton(
+                    onPressed: (_overridingCharge || _saving)
+                        ? null
+                        : () => _applyDiscountPercent(),
+                    child: const Text('Apply %'),
+                  ),
                   OutlinedButton(
                     onPressed: (_overridingCharge || _saving)
                         ? null
                         : () {
+                            _discountPercentController.text = '100';
                             _overrideSubtotalController.text = '0.00';
-                            if (_priceNoteController.text.trim().isEmpty) {
-                              _priceNoteController.text = 'Fee waived by admin';
-                            }
+                            _setAutoPriceNote(
+                              'Fee waived by admin (all items including equipment)',
+                            );
                             _applyChargeOverride(explicitCents: 0);
                           },
                     child: const Text('Waive (CA\$0)'),
                   ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    'Quick discount (all items):',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  for (final preset in const [10.0, 15.0, 20.0, 25.0, 50.0])
+                    ActionChip(
+                      label: Text('${preset.toInt()}%'),
+                      onPressed: (_overridingCharge || _saving)
+                          ? null
+                          : () => _applyDiscountPercent(preset),
+                    ),
                 ],
               ),
               const SizedBox(height: 12),
@@ -641,7 +741,11 @@ class _AdminBookingDetailsScreenState
                     TextButton(
                       onPressed: (_overridingCharge || _saving)
                           ? null
-                          : () => _applyChargeOverride(clearOverride: true),
+                          : () {
+                              _discountPercentController.clear();
+                              _lastAutoPriceNote = null;
+                              _applyChargeOverride(clearOverride: true);
+                            },
                       child: const Text('Reset to calculated rate'),
                     ),
                 ],

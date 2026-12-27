@@ -89,6 +89,17 @@ function emailFooterHtml(): string {
   `;
 }
 
+function adminContactHtml(
+  payload: Record<string, unknown>,
+  label = "For further contact or queries, please email the organization administrator at",
+): string {
+  const email = String(
+    payload.organization_admin_email ?? payload.organization_email ?? "",
+  ).trim();
+  if (!email) return "";
+  return `<p style="font-size:13px; color:#5c5a55;">${escapeHtml(label)} <a href="mailto:${escapeHtml(email)}" style="color:#01696F;">${escapeHtml(email)}</a>.</p>`;
+}
+
 function termsSectionHtml(payload: Record<string, unknown>): string {
   const termsText = String(payload.terms_snapshot ?? "").trim();
   if (!termsText) return "";
@@ -303,6 +314,7 @@ function bodyFor(eventType: string, payload: Record<string, unknown>) {
         <p>Your membership request for <strong>${organization}</strong> was not approved.</p>
         ${payload.review_note ? `<p><strong>Note:</strong> ${escapeHtml(payload.review_note)}</p>` : ""}
         <p>You may submit a new request later if circumstances change.</p>
+        ${adminContactHtml(payload)}
       `;
 
     case "booking_requested":
@@ -312,6 +324,7 @@ function bodyFor(eventType: string, payload: Record<string, unknown>) {
         ${schedule}
         ${invoiceTableHtml(payload, { heading: "Booking Quote", totalLabel: "Estimated total (CAD)" })}
         <p>The organization administrator will review the request.</p>
+        ${adminContactHtml(payload)}
         ${termsSectionHtml(payload)}
       `;
 
@@ -327,6 +340,7 @@ function bodyFor(eventType: string, payload: Record<string, unknown>) {
           totalLabel: needsPayment ? "Total due (CAD)" : "Total (CAD)",
         })}
         ${needsPayment ? `<p>Open <strong>My bookings</strong> in Roomly and click <strong>Pay with Stripe</strong> to complete payment: <a href="${link}">${link}</a></p>` : ""}
+        ${adminContactHtml(payload)}
         ${termsSectionHtml(payload)}
       `;
     }
@@ -340,6 +354,7 @@ function bodyFor(eventType: string, payload: Record<string, unknown>) {
         ${paidAt ? `<p><strong>Paid on:</strong> ${bookingTime(paidAt, timezone)}</p>` : ""}
         ${invoiceTableHtml(payload, { heading: "Payment Receipt", totalLabel: "Total paid (CAD)" })}
         <p><a href="${link}">View in My bookings</a></p>
+        ${adminContactHtml(payload)}
         ${termsSectionHtml(payload)}
       `;
     }
@@ -357,6 +372,7 @@ function bodyFor(eventType: string, payload: Record<string, unknown>) {
         <p>Your booking request for <strong>${title}</strong> was declined.</p>
         <p><strong>Room:</strong> ${room}</p>
         ${schedule}
+        ${adminContactHtml(payload)}
       `;
 
     case "booking_cancelled":
@@ -364,6 +380,7 @@ function bodyFor(eventType: string, payload: Record<string, unknown>) {
         <p>Your booking for <strong>${title}</strong> was cancelled.</p>
         <p><strong>Room:</strong> ${room}</p>
         ${schedule}
+        ${adminContactHtml(payload)}
       `;
 
     case "booking_expired":
@@ -372,6 +389,7 @@ function bodyFor(eventType: string, payload: Record<string, unknown>) {
         <p><strong>Room:</strong> ${room}</p>
         ${schedule}
         <p>You can submit a new booking anytime at <a href="${link}">${link}</a>.</p>
+        ${adminContactHtml(payload)}
       `;
 
     case "booking_updated":
@@ -380,6 +398,7 @@ function bodyFor(eventType: string, payload: Record<string, unknown>) {
         <p><strong>Room:</strong> ${room}</p>
         ${schedule}
         ${invoiceTableHtml(payload, { heading: "Updated Booking Summary", totalLabel: "Total (CAD)" })}
+        ${adminContactHtml(payload)}
         ${termsSectionHtml(payload)}
       `;
 
@@ -406,7 +425,6 @@ function bodyFor(eventType: string, payload: Record<string, unknown>) {
       const feeWaived = payload.fee_waived === true;
       const isNew = payload.created_new_account === true;
       const setupMode = String(payload.setup_mode ?? "password");
-      const orgEmail = String(payload.organization_email ?? "").trim();
 
       return `
         <p>${memberName ? `Hi <strong>${memberName}</strong>,` : "Hello,"}</p>
@@ -424,7 +442,7 @@ function bodyFor(eventType: string, payload: Record<string, unknown>) {
             : `<p>Your existing Roomly account now has internal member access to <strong>${organization}</strong>.</p>`
         }
         <p><a href="${link}" style="display:inline-block; padding:10px 18px; background:#01696F; color:#ffffff; text-decoration:none; border-radius:6px; font-weight:600;">Open ${organization}</a></p>
-        ${orgEmail ? `<p style="font-size:12px; color:#5c5a55;">Questions? Contact <a href="mailto:${escapeHtml(orgEmail)}" style="color:#01696F;">${escapeHtml(orgEmail)}</a>.</p>` : ""}
+        ${adminContactHtml(payload)}
       `;
     }
 
@@ -502,19 +520,34 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  // Cache organization logo paths from rm_branding for notifications that didn't include one.
+  // Cache organization logo paths and contact/admin emails for queued notifications.
   const orgIds = Array.from(
     new Set((queued ?? []).map((n) => n.organization_id).filter(Boolean)),
   );
   const logoByOrg = new Map<string, string>();
+  const contactByOrg = new Map<string, { contact: string; admin: string }>();
   if (orgIds.length > 0) {
-    const { data: brandingRows } = await supabase
-      .from("rm_branding")
-      .select("organization_id, logo_path")
-      .in("organization_id", orgIds);
+    const [{ data: brandingRows }, { data: contactRows }] = await Promise.all([
+      supabase
+        .from("rm_branding")
+        .select("organization_id, logo_path")
+        .in("organization_id", orgIds),
+      supabase.rpc("rm_service_get_org_contact_emails", {
+        p_org_ids: orgIds,
+      }),
+    ]);
     for (const row of brandingRows ?? []) {
       if (row.logo_path) {
         logoByOrg.set(row.organization_id, resolveLogoUrl(row.logo_path));
+      }
+    }
+    for (const row of (contactRows ?? []) as Array<Record<string, unknown>>) {
+      const id = String(row.organization_id ?? "");
+      if (id) {
+        contactByOrg.set(id, {
+          contact: String(row.contact_email ?? "").trim(),
+          admin: String(row.admin_email ?? "").trim(),
+        });
       }
     }
   }
@@ -524,7 +557,20 @@ Deno.serve(async (req: Request) => {
 
   for (const notification of queued ?? []) {
     try {
-      const payload = (notification.payload ?? {}) as Record<string, unknown>;
+      const basePayload = (notification.payload ?? {}) as Record<string, unknown>;
+      const orgEmails = contactByOrg.get(notification.organization_id);
+      const payload: Record<string, unknown> = {
+        ...basePayload,
+        organization_email: String(basePayload.organization_email ?? "").trim() ||
+          orgEmails?.contact ||
+          orgEmails?.admin ||
+          "",
+        organization_admin_email:
+          String(basePayload.organization_admin_email ?? "").trim() ||
+          orgEmails?.admin ||
+          orgEmails?.contact ||
+          "",
+      };
       const rawLogo = String(payload.organization_logo_path ?? "").trim();
       const logoUrl = rawLogo
         ? resolveLogoUrl(rawLogo)
