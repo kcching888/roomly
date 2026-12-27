@@ -23,6 +23,7 @@ class AdminMonthCalendarScreen extends StatefulWidget {
     required this.timezone,
     required this.initialDay,
     this.onBookingSelected,
+    this.myBookingsOnly = false,
   });
 
   final String organizationId;
@@ -30,6 +31,7 @@ class AdminMonthCalendarScreen extends StatefulWidget {
   final String timezone;
   final DateTime initialDay;
   final ValueChanged<Map<String, dynamic>>? onBookingSelected;
+  final bool myBookingsOnly;
 
   @override
   State<AdminMonthCalendarScreen> createState() =>
@@ -129,10 +131,16 @@ class _AdminMonthCalendarScreenState extends State<AdminMonthCalendarScreen> {
     });
 
     try {
-      final result = await AdminService(_db).monthSchedule(
-        organizationId: widget.organizationId,
-        month: requestedMonth,
-      );
+      final service = AdminService(_db);
+      final result = widget.myBookingsOnly
+          ? await service.myMonthSchedule(
+              organizationId: widget.organizationId,
+              month: requestedMonth,
+            )
+          : await service.monthSchedule(
+              organizationId: widget.organizationId,
+              month: requestedMonth,
+            );
 
       final days = <String, Map<String, dynamic>>{};
 
@@ -183,6 +191,61 @@ class _AdminMonthCalendarScreenState extends State<AdminMonthCalendarScreen> {
 
   Future<void> _selectDay(DateTime day) async {
     if (_openingDay) return;
+    if (widget.myBookingsOnly) {
+      final data = _days[_dateKey(day)];
+      final bookings = (data?['bookings'] as List? ?? [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+      if (bookings.isEmpty) return;
+
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (sheetContext) => SafeArea(
+          child: SizedBox(
+            height: MediaQuery.sizeOf(sheetContext).height * 0.6,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    'My bookings · ${DateFormat.MMMd().format(day)}',
+                    style: Theme.of(sheetContext).textTheme.titleLarge,
+                  ),
+                ),
+                Expanded(
+                  child: ListView.separated(
+                    itemCount: bookings.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (_, index) {
+                      final booking = bookings[index];
+                      final status =
+                          (booking['booking_status'] as String?) ?? '';
+                      final approverEmail =
+                          ((booking['approver_email'] as String?) ?? '').trim();
+                      final details = <String>[
+                        '${booking['room_name']} · ${_slotRange(booking)} (${status.toUpperCase()})',
+                        'Booked by: ${_formatPartyLabel(booking)}',
+                        if (approverEmail.isNotEmpty)
+                          'Approved by: $approverEmail',
+                      ];
+                      return ListTile(
+                        title: Text('${booking['booking_title']}'),
+                        subtitle: Text(details.join('\n')),
+                        isThreeLine: true,
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+
     if (widget.onBookingSelected == null) {
       Navigator.pop<DateTime>(context, day);
       return;
@@ -488,7 +551,9 @@ class _AdminMonthCalendarScreenState extends State<AdminMonthCalendarScreen> {
       appBar: AppBar(
         title: RmBrandTitle(
           organizationId: widget.organizationId,
-          title: 'Monthly bookings',
+          title: widget.myBookingsOnly
+              ? 'My bookings calendar'
+              : 'Monthly bookings',
         ),
         actions: [
           IconButton(
@@ -552,8 +617,11 @@ class _AdminMonthCalendarScreenState extends State<AdminMonthCalendarScreen> {
             ),
             const SizedBox(height: 4),
             Text(
-              'Booked rooms and timeslots · ${widget.timezone}\n'
-              'Hover or tap any date to view booking party and approver details.',
+              widget.myBookingsOnly
+                  ? 'Your booked rooms and timeslots · ${widget.timezone}\n'
+                    'Hover or tap a highlighted date to view booking details.'
+                  : 'Booked rooms and timeslots · ${widget.timezone}\n'
+                    'Hover or tap any date to view booking party and approver details.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 8),

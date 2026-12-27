@@ -12,6 +12,7 @@ import 'package:go_router/go_router.dart';
 
 import 'admin_rooms_screen.dart';
 import 'admin_calendar_screen.dart';
+import 'admin_month_calendar_screen.dart';
 import 'admin_booking_details_screen.dart';
 import 'organization_profile_screen.dart';
 import 'admin_members_screen.dart';
@@ -867,6 +868,25 @@ class _BookingHomeState extends State<BookingHome> {
           organizationId: organization['id'] as String,
           organizationName: organization['name'] as String,
           timezone: _zone,
+        ),
+      ),
+    );
+  }
+
+  void _openMyCalendar() {
+    final organization = _organization;
+    if (organization == null || db.auth.currentUser == null) return;
+
+    final now = tz.TZDateTime.now(tz.getLocation(_zone));
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AdminMonthCalendarScreen(
+          organizationId: organization['id'] as String,
+          organizationName: organization['name'] as String,
+          timezone: _zone,
+          initialDay: DateTime(now.year, now.month, now.day),
+          myBookingsOnly: true,
         ),
       ),
     );
@@ -2102,6 +2122,12 @@ class _BookingHomeState extends State<BookingHome> {
                     },
               icon: const Icon(Icons.refresh),
             ),
+            if (!adminView && _organization != null)
+              OutlinedButton.icon(
+                onPressed: _openMyCalendar,
+                icon: const Icon(Icons.calendar_month_outlined),
+                label: const Text('Calendar view'),
+              ),
           ],
         ),
         const SizedBox(height: 8),
@@ -2591,6 +2617,12 @@ class _BookingHomeState extends State<BookingHome> {
             onPressed: () => _navigate(1),
             icon: const Icon(Icons.event_note_outlined),
           ),
+          if (!_admin && db.auth.currentUser != null && _organization != null)
+            IconButton(
+              tooltip: 'My booking calendar',
+              onPressed: _openMyCalendar,
+              icon: const Icon(Icons.calendar_month_outlined),
+            ),
           if (_admin)
             IconButton(
               tooltip: 'Booking calendar',

@@ -160,6 +160,21 @@ class AdminService {
     return _rows(result);
   }
 
+  Future<List<AdminRow>> myMonthSchedule({
+    required String organizationId,
+    required DateTime month,
+  }) async {
+    final result = await _db.rpc(
+      'rm_my_month_schedule',
+      params: {
+        'p_organization_id': organizationId,
+        'p_month': DateFormat('yyyy-MM-dd').format(month),
+      },
+    );
+
+    return _rows(result);
+  }
+
   Future<AdminRow> getBookingPartyDetails(String bookingId) async {
     final result = await _db.rpc(
       'rm_get_booking_party_details',
