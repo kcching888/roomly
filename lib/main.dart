@@ -23,6 +23,7 @@ import 'add_member_dialog.dart';
 import 'stripe_checkout_screen.dart';
 import 'roomly_customization.dart';
 import 'platform_access_gate.dart';
+import 'responsive.dart';
 import 'availability_slot_explorer.dart';
 import 'marketplace_screen.dart';
 
@@ -408,9 +409,12 @@ class _RoomlyAppState extends State<RoomlyApp> {
       darkTheme: _theme(Brightness.dark),
       themeMode: _mode,
       routerConfig: _router,
-      builder: (context, child) => RmPageShell(
-        child: child ?? const SizedBox.shrink(),
-),
+      builder: (context, child) => RoomlyResponsive.applyGlobalScaling(
+        context,
+        RmPageShell(
+          child: child ?? const SizedBox.shrink(),
+        ),
+      ),
     );
   }
 
