@@ -33,11 +33,26 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
   bool _busyBookingAction = false;
   String? _bookingsError;
   List<MarketRow> _myBookings = [];
+  String _platformContactEmail = '';
 
   @override
   void initState() {
     super.initState();
     _loadVenues();
+    _loadPlatformSettings();
+  }
+
+  Future<void> _loadPlatformSettings() async {
+    final client = maybeDb;
+    if (client == null) return;
+    try {
+      final data = await client.rpc('rm_get_platform_settings');
+      if (!mounted || data is! Map) return;
+      final email = (data['contact_email'] as String? ?? '').trim();
+      setState(() => _platformContactEmail = email);
+    } catch (_) {
+      // Non-fatal: banner simply omits the email button if unavailable.
+    }
   }
 
   @override
@@ -842,8 +857,23 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
     );
   }
 
+  Future<void> _launchPartnerEmail() async {
+    final email = _platformContactEmail.trim();
+    if (email.isEmpty) return;
+    final uri = Uri(
+      scheme: 'mailto',
+      path: email,
+      queryParameters: const {
+        'subject': 'List my room/venue on Roomly',
+      },
+    );
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
   Widget _buildForOrganizationsBanner() {
     final scheme = Theme.of(context).colorScheme;
+    final email = _platformContactEmail.trim();
+
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -855,46 +885,84 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
       ),
       child: Wrap(
         spacing: 16,
-        runSpacing: 12,
+        runSpacing: 14,
         alignment: WrapAlignment.spaceBetween,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: scheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(
+                    Icons.business_outlined,
+                    color: scheme.onPrimaryContainer,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Flexible(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'List your room/venue on Roomly',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Want to promote your room/venue to more customers? '
+                        'Contact us to participate as an organization on Roomly.',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      if (email.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        InkWell(
+                          onTap: _launchPartnerEmail,
+                          borderRadius: BorderRadius.circular(4),
+                          child: Text(
+                            email,
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(
+                                  color: scheme.primary,
+                                  fontWeight: FontWeight.w600,
+                                  decoration: TextDecoration.underline,
+                                ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
             children: [
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: scheme.primaryContainer,
-                  borderRadius: BorderRadius.circular(12),
+              if (email.isNotEmpty)
+                FilledButton.icon(
+                  onPressed: _launchPartnerEmail,
+                  icon: const Icon(Icons.email_outlined),
+                  label: const Text('Contact us to join'),
                 ),
-                child: Icon(
-                  Icons.business_outlined,
-                  color: scheme.onPrimaryContainer,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'For organizations',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  Text(
-                    'Manage rooms, equipment, approvals, and Stripe payouts in Roomly.',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
+              OutlinedButton.icon(
+                onPressed: () => _openAuth(register: false),
+                icon: const Icon(Icons.admin_panel_settings_outlined),
+                label: const Text('Organization sign in'),
               ),
             ],
-          ),
-          OutlinedButton.icon(
-            onPressed: () => _openAuth(register: false),
-            icon: const Icon(Icons.admin_panel_settings_outlined),
-            label: const Text('Organization sign in'),
           ),
         ],
       ),
@@ -998,10 +1066,8 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
               );
             },
           ),
-        if (user == null) ...[
-          const SizedBox(height: 28),
-          _buildForOrganizationsBanner(),
-        ],
+        const SizedBox(height: 28),
+        _buildForOrganizationsBanner(),
       ],
     );
   }

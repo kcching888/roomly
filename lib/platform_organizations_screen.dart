@@ -184,12 +184,25 @@ class _PlatformOrganizationsScreenState
     await _load();
   }
 
+  Future<void> _openPlatformSettings() async {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const _PlatformSettingsDialog(),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: const RmBrandTitle(title: 'Platform dashboard'),
         actions: [
+          IconButton(
+            tooltip: 'Platform contact settings',
+            onPressed: _openPlatformSettings,
+            icon: const Icon(Icons.settings_outlined),
+          ),
           IconButton(
             tooltip: 'Reload',
             onPressed: _loading ? null : _load,
@@ -684,6 +697,135 @@ class _UserEmailDialogState extends State<_UserEmailDialog> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _PlatformSettingsDialog extends StatefulWidget {
+  const _PlatformSettingsDialog();
+
+  @override
+  State<_PlatformSettingsDialog> createState() =>
+      _PlatformSettingsDialogState();
+}
+
+class _PlatformSettingsDialogState extends State<_PlatformSettingsDialog> {
+  final _contactEmail = TextEditingController();
+  bool _loading = true;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _contactEmail.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final data = await _db.rpc('rm_get_platform_settings');
+      final map = data is Map ? Map<String, dynamic>.from(data) : {};
+      if (!mounted) return;
+      _contactEmail.text = (map['contact_email'] as String? ?? '').trim();
+      setState(() => _loading = false);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = _message(e);
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await _db.rpc(
+        'rm_system_update_platform_settings',
+        params: {'p_contact_email': _contactEmail.text.trim()},
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Platform contact email updated for the entire app.'),
+        ),
+      );
+      Navigator.pop(context);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = _message(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Platform settings'),
+      content: SizedBox(
+        width: 440,
+        child: _loading
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Shown on the Roomly landing page so organizations can '
+                    'reach out to promote and list their room/venue.',
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: _contactEmail,
+                    enabled: !_saving,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(
+                      labelText: 'Platform contact email',
+                      hintText: 'e.g. hello@roomly.ca',
+                      border: OutlineInputBorder(),
+                    ),
+                    onSubmitted: (_) => _save(),
+                  ),
+                  if (_error != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      _error!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: (_loading || _saving) ? null : _save,
+          child: Text(_saving ? 'Saving…' : 'Save settings'),
+        ),
+      ],
     );
   }
 }
