@@ -315,6 +315,109 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
     );
   }
 
+  Widget _buildHeroPreviewPanel() {
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        color: Colors.white.withValues(alpha: 0.12),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
+      ),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.14),
+                  blurRadius: 14,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF01696F).withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(
+                        Icons.calendar_month_outlined,
+                        size: 20,
+                        color: Color(0xFF01696F),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Open slots available',
+                            style: TextStyle(
+                              color: Color(0xFF1F1E1B),
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                            ),
+                          ),
+                          Text(
+                            'Browse 30+ days ahead after sign-in',
+                            style: TextStyle(
+                              color: Color(0xFF5C5A55),
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: const [
+                    _HeroSlotPill(label: 'Morning'),
+                    _HeroSlotPill(label: 'Afternoon', selected: true),
+                    _HeroSlotPill(label: 'Evening'),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Row(
+            children: [
+              Expanded(
+                child: _HeroStatChip(
+                  icon: Icons.meeting_room_outlined,
+                  label: 'Rooms & gear',
+                ),
+              ),
+              SizedBox(width: 8),
+              Expanded(
+                child: _HeroStatChip(
+                  icon: Icons.receipt_long_outlined,
+                  label: 'Tax receipts',
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildHeroSection(bool desktop, User? user) {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -322,255 +425,293 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
         ? const [Color(0xFF0A4E52), Color(0xFF0E2B2E)]
         : const [Color(0xFF01696F), Color(0xFF0A4A4F)];
 
-    return Container(
+    final heroCopy = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 6,
+          ),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.verified_outlined,
+                size: 16,
+                color: Colors.white,
+              ),
+              SizedBox(width: 6),
+              Text(
+                'ROOMLY MARKETPLACE',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.8,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          'Find & book the right\nspace in minutes',
+          style: (desktop
+                  ? Theme.of(context).textTheme.headlineMedium
+                  : Theme.of(context).textTheme.headlineSmall)
+              ?.copyWith(
+            color: Colors.white,
+            fontWeight: FontWeight.w700,
+            height: 1.15,
+          ),
+        ),
+        const SizedBox(height: 10),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Text(
+            user == null
+                ? 'Discover public community centres, boardrooms, and event '
+                  'halls. Create one free Roomly account to view room details, '
+                  'open time slots, and book any venue.'
+                : 'Welcome back, ${user.email ?? 'customer'}. Select any '
+                  'participating venue below to explore open slots and book rooms.',
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: Colors.white.withValues(alpha: 0.9),
+              height: 1.45,
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+        Wrap(
+          spacing: 12,
+          runSpacing: 10,
+          children: user == null
+              ? [
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: const Color(0xFF01696F),
+                    ),
+                    onPressed: () => _openAuth(register: true),
+                    icon: const Icon(Icons.person_add_outlined),
+                    label: const Text('Create free account'),
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: BorderSide(
+                        color: Colors.white.withValues(alpha: 0.7),
+                      ),
+                    ),
+                    onPressed: () => _openAuth(register: false),
+                    icon: const Icon(Icons.login),
+                    label: const Text('Sign in'),
+                  ),
+                ]
+              : [
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: const Color(0xFF01696F),
+                    ),
+                    onPressed: () {
+                      setState(() => _tab = 1);
+                      _loadAllMyBookings();
+                    },
+                    icon: const Icon(Icons.event_note_outlined),
+                    label: const Text('View my bookings'),
+                  ),
+                ],
+        ),
+      ],
+    );
+
+    final searchBar = Container(
+      margin: EdgeInsets.symmetric(horizontal: desktop ? 24 : 12),
+      padding: EdgeInsets.all(desktop ? 14 : 12),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(24),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: gradientColors,
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: scheme.outlineVariant.withValues(alpha: 0.6),
         ),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF01696F).withValues(alpha: isDark ? 0.25 : 0.18),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
+            color: Colors.black.withValues(alpha: 0.12),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
           ),
         ],
       ),
-      clipBehavior: Clip.antiAlias,
-      child: Stack(
-        children: [
-          Positioned(
-            right: -60,
-            top: -60,
-            child: Container(
-              width: 220,
-              height: 220,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: Colors.white.withValues(alpha: 0.08),
-              ),
-            ),
-          ),
-          Positioned(
-            right: 40,
-            bottom: -90,
-            child: Container(
-              width: 180,
-              height: 180,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: Colors.white.withValues(alpha: 0.05),
-              ),
-            ),
-          ),
-          Padding(
-            padding: EdgeInsets.all(desktop ? 36 : 20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= 620;
+          if (wide) {
+            return Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.verified_outlined,
-                        size: 16,
-                        color: Colors.white,
-                      ),
-                      SizedBox(width: 6),
-                      Text(
-                        'ROOMLY MARKETPLACE',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.8,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'Find & book the right\nspace in minutes',
-                  style: (desktop
-                          ? Theme.of(context).textTheme.headlineMedium
-                          : Theme.of(context).textTheme.headlineSmall)
-                      ?.copyWith(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w700,
-                    height: 1.15,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 640),
-                  child: Text(
-                    user == null
-                        ? 'Discover public community centres, boardrooms, and '
-                          'event halls. Create one free Roomly account to view '
-                          'room details, open time slots, and book any venue.'
-                        : 'Welcome back, ${user.email ?? 'customer'}. Select '
-                          'any participating venue below to explore open slots '
-                          'and book rooms.',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: Colors.white.withValues(alpha: 0.9),
-                      height: 1.45,
+                Expanded(
+                  flex: 3,
+                  child: TextField(
+                    controller: _search,
+                    decoration: const InputDecoration(
+                      labelText: 'Search venue, city, or room',
+                      prefixIcon: Icon(Icons.search),
+                      isDense: true,
                     ),
+                    onSubmitted: (_) => _loadVenues(),
                   ),
                 ),
-                const SizedBox(height: 20),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 10,
-                  children: user == null
-                      ? [
-                          FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: Colors.white,
-                              foregroundColor: const Color(0xFF01696F),
-                            ),
-                            onPressed: () => _openAuth(register: true),
-                            icon: const Icon(Icons.person_add_outlined),
-                            label: const Text('Create free account'),
-                          ),
-                          OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: Colors.white,
-                              side: BorderSide(
-                                color: Colors.white.withValues(alpha: 0.7),
-                              ),
-                            ),
-                            onPressed: () => _openAuth(register: false),
-                            icon: const Icon(Icons.login),
-                            label: const Text('Sign in'),
-                          ),
-                        ]
-                      : [
-                          FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: Colors.white,
-                              foregroundColor: const Color(0xFF01696F),
-                            ),
-                            onPressed: () {
-                              setState(() => _tab = 1);
-                              _loadAllMyBookings();
-                            },
-                            icon: const Icon(Icons.event_note_outlined),
-                            label: const Text('View my bookings'),
-                          ),
-                        ],
+                const SizedBox(width: 12),
+                SizedBox(
+                  width: 140,
+                  child: TextField(
+                    controller: _minGuests,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Min guests',
+                      prefixIcon: Icon(Icons.group_outlined),
+                      isDense: true,
+                    ),
+                    onSubmitted: (_) => _loadVenues(),
+                  ),
                 ),
-                const SizedBox(height: 24),
-                Container(
-                  padding: EdgeInsets.all(desktop ? 14 : 12),
-                  decoration: BoxDecoration(
-                    color: scheme.surface,
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.12),
-                        blurRadius: 16,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final wide = constraints.maxWidth >= 620;
-                      if (wide) {
-                        return Row(
-                          children: [
-                            Expanded(
-                              flex: 3,
-                              child: TextField(
-                                controller: _search,
-                                decoration: const InputDecoration(
-                                  labelText: 'Search venue, city, or room',
-                                  prefixIcon: Icon(Icons.search),
-                                  isDense: true,
-                                ),
-                                onSubmitted: (_) => _loadVenues(),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            SizedBox(
-                              width: 140,
-                              child: TextField(
-                                controller: _minGuests,
-                                keyboardType: TextInputType.number,
-                                decoration: const InputDecoration(
-                                  labelText: 'Min guests',
-                                  prefixIcon: Icon(Icons.group_outlined),
-                                  isDense: true,
-                                ),
-                                onSubmitted: (_) => _loadVenues(),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            FilledButton.icon(
-                              onPressed: _loadingVenues ? null : _loadVenues,
-                              icon: const Icon(Icons.search),
-                              label: const Text('Search'),
-                            ),
-                          ],
-                        );
-                      }
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          TextField(
-                            controller: _search,
-                            decoration: const InputDecoration(
-                              labelText: 'Search venue, city, or room',
-                              prefixIcon: Icon(Icons.search),
-                              isDense: true,
-                            ),
-                            onSubmitted: (_) => _loadVenues(),
-                          ),
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextField(
-                                  controller: _minGuests,
-                                  keyboardType: TextInputType.number,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Min guests',
-                                    prefixIcon: Icon(Icons.group_outlined),
-                                    isDense: true,
-                                  ),
-                                  onSubmitted: (_) => _loadVenues(),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              FilledButton.icon(
-                                onPressed: _loadingVenues ? null : _loadVenues,
-                                icon: const Icon(Icons.search),
-                                label: const Text('Search'),
-                              ),
-                            ],
-                          ),
-                        ],
-                      );
-                    },
-                  ),
+                const SizedBox(width: 12),
+                FilledButton.icon(
+                  onPressed: _loadingVenues ? null : _loadVenues,
+                  icon: const Icon(Icons.search),
+                  label: const Text('Search'),
                 ),
               ],
-            ),
-          ),
-        ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _search,
+                decoration: const InputDecoration(
+                  labelText: 'Search venue, city, or room',
+                  prefixIcon: Icon(Icons.search),
+                  isDense: true,
+                ),
+                onSubmitted: (_) => _loadVenues(),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _minGuests,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Min guests',
+                        prefixIcon: Icon(Icons.group_outlined),
+                        isDense: true,
+                      ),
+                      onSubmitted: (_) => _loadVenues(),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  FilledButton.icon(
+                    onPressed: _loadingVenues ? null : _loadVenues,
+                    icon: const Icon(Icons.search),
+                    label: const Text('Search'),
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
       ),
+    );
+
+    return Column(
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: gradientColors,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF01696F)
+                    .withValues(alpha: isDark ? 0.25 : 0.18),
+                blurRadius: 24,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Stack(
+            children: [
+              Positioned(
+                right: -60,
+                top: -60,
+                child: Container(
+                  width: 240,
+                  height: 240,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.white.withValues(alpha: 0.08),
+                  ),
+                ),
+              ),
+              Positioned(
+                right: 60,
+                bottom: -100,
+                child: Container(
+                  width: 200,
+                  height: 200,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.white.withValues(alpha: 0.05),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  desktop ? 36 : 20,
+                  desktop ? 36 : 24,
+                  desktop ? 36 : 20,
+                  desktop ? 52 : 44,
+                ),
+                child: desktop
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(flex: 3, child: heroCopy),
+                          const SizedBox(width: 28),
+                          Expanded(
+                            flex: 2,
+                            child: _buildHeroPreviewPanel(),
+                          ),
+                        ],
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          heroCopy,
+                          const SizedBox(height: 20),
+                          _buildHeroPreviewPanel(),
+                        ],
+                      ),
+              ),
+            ],
+          ),
+        ),
+        Transform.translate(
+          offset: const Offset(0, -28),
+          child: searchBar,
+        ),
+      ],
     );
   }
 
@@ -667,6 +808,65 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
     );
   }
 
+  Widget _buildForOrganizationsBanner() {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: scheme.outlineVariant.withValues(alpha: 0.7),
+        ),
+      ),
+      child: Wrap(
+        spacing: 16,
+        runSpacing: 12,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: scheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  Icons.business_outlined,
+                  color: scheme.onPrimaryContainer,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'For organizations',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  Text(
+                    'Manage rooms, equipment, approvals, and Stripe payouts in Roomly.',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          OutlinedButton.icon(
+            onPressed: () => _openAuth(register: false),
+            icon: const Icon(Icons.admin_panel_settings_outlined),
+            label: const Text('Organization sign in'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildMarketplaceDirectory(bool desktop) {
     final user = maybeDb?.auth.currentUser;
     final scheme = Theme.of(context).colorScheme;
@@ -676,10 +876,9 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
       children: [
         _buildHeroSection(desktop, user),
         if (user == null) ...[
-          const SizedBox(height: 20),
           _buildFeatureHighlights(),
         ],
-        const SizedBox(height: 28),
+        const SizedBox(height: 24),
         Wrap(
           spacing: 10,
           runSpacing: 6,
@@ -765,6 +964,10 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
               );
             },
           ),
+        if (user == null) ...[
+          const SizedBox(height: 28),
+          _buildForOrganizationsBanner(),
+        ],
       ],
     );
   }
@@ -1136,6 +1339,70 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _HeroSlotPill extends StatelessWidget {
+  const _HeroSlotPill({required this.label, this.selected = false});
+
+  final String label;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: selected
+            ? const Color(0xFF01696F)
+            : const Color(0xFF01696F).withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
+          color: selected ? Colors.white : const Color(0xFF01696F),
+        ),
+      ),
+    );
+  }
+}
+
+class _HeroStatChip extends StatelessWidget {
+  const _HeroStatChip({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(icon, size: 15, color: Colors.white),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              label,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
