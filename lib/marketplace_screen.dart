@@ -117,16 +117,53 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
     }
   }
 
-  Future<void> _openAuth({bool register = false}) async {
+  Future<void> _openAuth({bool register = false, String? redirectSlug}) async {
     await showDialog<void>(
       context: context,
       builder: (_) => AuthDialog(initialRegister: register),
     );
     if (!mounted) return;
+    if (db.auth.currentUser != null && redirectSlug != null) {
+      context.go('/o/$redirectSlug');
+      return;
+    }
     await _loadVenues();
     if (_tab == 1 && db.auth.currentUser != null) {
       await _loadAllMyBookings();
     }
+  }
+
+  Future<void> _promptAuthBeforeExplore(String slug, String orgName) async {
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Sign in to explore slots'),
+        content: Text(
+          'Please sign in or create a Roomly account before exploring open '
+          'time slots at $orgName.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          OutlinedButton(
+            onPressed: () => Navigator.pop(dialogContext, 'signin'),
+            child: const Text('Sign in'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, 'register'),
+            child: const Text('Create account'),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted || choice == null) return;
+    await _openAuth(
+      register: choice == 'register',
+      redirectSlug: slug,
+    );
   }
 
   Future<void> _payBooking(MarketRow booking) async {
@@ -508,9 +545,23 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
                 ),
                 const SizedBox(height: 16),
                 FilledButton.icon(
-                  onPressed: () => context.go('/o/$slug'),
-                  icon: const Icon(Icons.arrow_forward),
-                  label: const Text('Explore rooms & open slots'),
+                  onPressed: () {
+                    if (maybeDb?.auth.currentUser == null) {
+                      _promptAuthBeforeExplore(slug, name);
+                    } else {
+                      context.go('/o/$slug');
+                    }
+                  },
+                  icon: Icon(
+                    maybeDb?.auth.currentUser == null
+                        ? Icons.login
+                        : Icons.arrow_forward,
+                  ),
+                  label: Text(
+                    maybeDb?.auth.currentUser == null
+                        ? 'Sign in to explore slots'
+                        : 'Explore rooms & open slots',
+                  ),
                 ),
               ],
             ),

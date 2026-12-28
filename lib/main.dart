@@ -1630,15 +1630,51 @@ class _BookingHomeState extends State<BookingHome> {
         ],
         const SizedBox(height: 20),
         if (_useSlotExplorer && orgId != null)
-          AvailabilitySlotExplorer(
-            organizationId: orgId,
-            timezone: _zone,
-            horizonDays: _bookingHorizonDays,
-            guestsController: _guests,
-            organizationAddress:
-                ((_bookingContext?['address'] as String?) ?? '').trim(),
-            onChooseSlot: _chooseSlotFromExplorer,
-          )
+          if (db.auth.currentUser == null)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Sign in to explore open slots',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Please sign in or create a Roomly account before '
+                      'exploring available time slots and booking rooms.',
+                    ),
+                    const SizedBox(height: 16),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton(
+                          onPressed: () => _authenticate(register: false),
+                          child: const Text('Sign in'),
+                        ),
+                        FilledButton(
+                          onPressed: () => _authenticate(register: true),
+                          child: const Text('Create account'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            AvailabilitySlotExplorer(
+              organizationId: orgId,
+              timezone: _zone,
+              horizonDays: _bookingHorizonDays,
+              guestsController: _guests,
+              organizationAddress:
+                  ((_bookingContext?['address'] as String?) ?? '').trim(),
+              onChooseSlot: _chooseSlotFromExplorer,
+            )
         else ...[
           Card(
             child: Padding(
