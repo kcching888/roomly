@@ -916,11 +916,46 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                       const SizedBox(height: 2),
-                      Text(
-                        'Want to promote your room/venue to more customers? '
-                        'Contact us to participate as an organization on Roomly.',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
+                      Text.rich(
+                        TextSpan(
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                          children: [
+                            const TextSpan(
+                              text:
+                                  'Want to promote your room/venue to more customers? ',
+                            ),
+                            if (email.isNotEmpty)
+                              WidgetSpan(
+                                alignment: PlaceholderAlignment.baseline,
+                                baseline: TextBaseline.alphabetic,
+                                child: MouseRegion(
+                                  cursor: SystemMouseCursors.click,
+                                  child: GestureDetector(
+                                    onTap: _launchPartnerEmail,
+                                    child: Text(
+                                      'Contact us',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall
+                                          ?.copyWith(
+                                            color: scheme.primary,
+                                            fontWeight: FontWeight.w600,
+                                            decoration:
+                                                TextDecoration.underline,
+                                          ),
+                                    ),
+                                  ),
+                                ),
+                              )
+                            else
+                              const TextSpan(text: 'Contact us'),
+                            const TextSpan(
+                              text:
+                                  ' to participate as an organization on Roomly.',
+                            ),
+                          ],
                         ),
                       ),
                       if (email.isNotEmpty) ...[
