@@ -537,10 +537,13 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
                 ],
                 const SizedBox(height: 12),
                 Text(
-                  '$roomCount bookable room${roomCount == 1 ? '' : 's'} · '
-                  'Up to $maxCap guests · '
-                  'From ${money(minRate)}/hr · '
-                  'Book up to $horizon days ahead',
+                  maybeDb?.auth.currentUser == null
+                      ? 'Sign in or create an account to view room details, '
+                        'rates, and available time slots.'
+                      : '$roomCount bookable room${roomCount == 1 ? '' : 's'} · '
+                        'Up to $maxCap guests · '
+                        'From ${money(minRate)}/hr · '
+                        'Book up to $horizon days ahead',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 16),
