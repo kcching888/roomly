@@ -652,27 +652,61 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
           clipBehavior: Clip.antiAlias,
           child: Stack(
             children: [
-              Positioned(
-                right: -60,
-                top: -60,
-                child: Container(
-                  width: 240,
-                  height: 240,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: Colors.white.withValues(alpha: 0.08),
-                  ),
+              Positioned.fill(
+                child: Image.asset(
+                  'assets/images/hero-space.jpg',
+                  fit: BoxFit.cover,
+                  alignment: Alignment.centerRight,
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
                 ),
               ),
-              Positioned(
-                right: 60,
-                bottom: -100,
-                child: Container(
-                  width: 200,
-                  height: 200,
+              Positioned.fill(
+                child: DecoratedBox(
                   decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: Colors.white.withValues(alpha: 0.05),
+                    gradient: LinearGradient(
+                      begin: desktop
+                          ? Alignment.centerLeft
+                          : Alignment.topCenter,
+                      end: desktop
+                          ? Alignment.centerRight
+                          : Alignment.bottomCenter,
+                      stops: desktop
+                          ? const [0.0, 0.42, 0.72, 1.0]
+                          : const [0.0, 0.55, 1.0],
+                      colors: desktop
+                          ? [
+                              (isDark
+                                      ? const Color(0xFF0A4E52)
+                                      : const Color(0xFF01696F))
+                                  .withValues(alpha: 0.94),
+                              (isDark
+                                      ? const Color(0xFF0A4E52)
+                                      : const Color(0xFF01696F))
+                                  .withValues(alpha: 0.76),
+                              (isDark
+                                      ? const Color(0xFF0E2B2E)
+                                      : const Color(0xFF0A4A4F))
+                                  .withValues(alpha: 0.30),
+                              (isDark
+                                      ? const Color(0xFF0E2B2E)
+                                      : const Color(0xFF0A4A4F))
+                                  .withValues(alpha: 0.08),
+                            ]
+                          : [
+                              (isDark
+                                      ? const Color(0xFF0A4E52)
+                                      : const Color(0xFF01696F))
+                                  .withValues(alpha: 0.90),
+                              (isDark
+                                      ? const Color(0xFF0A4E52)
+                                      : const Color(0xFF01696F))
+                                  .withValues(alpha: 0.72),
+                              (isDark
+                                      ? const Color(0xFF0E2B2E)
+                                      : const Color(0xFF0A4A4F))
+                                  .withValues(alpha: 0.45),
+                            ],
+                    ),
                   ),
                 ),
               ),
