@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import 'main.dart';
+import 'main.dart' hide Row;
 import 'roomly_customization.dart';
 
 typedef MarketRow = Map<String, dynamic>;
@@ -314,65 +315,401 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
     );
   }
 
-  Widget _buildMarketplaceDirectory(bool desktop) {
-    final user = maybeDb?.auth.currentUser;
+  Widget _buildHeroSection(bool desktop, User? user) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final gradientColors = isDark
+        ? const [Color(0xFF0A4E52), Color(0xFF0E2B2E)]
+        : const [Color(0xFF01696F), Color(0xFF0A4A4F)];
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Book rooms across participating venues',
-          style: Theme.of(context).textTheme.headlineSmall,
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: gradientColors,
         ),
-        const SizedBox(height: 8),
-        Text(
-          user == null
-              ? 'Browse public community centres, boardrooms, and event halls. '
-                'Create a single Roomly account to book any participating venue.'
-              : 'Signed in as ${user.email ?? 'customer'}. Select any venue below '
-                'to explore open slots and book rooms.',
-        ),
-        const SizedBox(height: 20),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              crossAxisAlignment: WrapCrossAlignment.center,
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF01696F).withValues(alpha: isDark ? 0.25 : 0.18),
+            blurRadius: 24,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        children: [
+          Positioned(
+            right: -60,
+            top: -60,
+            child: Container(
+              width: 220,
+              height: 220,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withValues(alpha: 0.08),
+              ),
+            ),
+          ),
+          Positioned(
+            right: 40,
+            bottom: -90,
+            child: Container(
+              width: 180,
+              height: 180,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withValues(alpha: 0.05),
+              ),
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.all(desktop ? 36 : 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SizedBox(
-                  width: desktop ? 380 : 260,
-                  child: TextField(
-                    controller: _search,
-                    decoration: const InputDecoration(
-                      labelText: 'Search venue, city, or room',
-                      prefixIcon: Icon(Icons.search),
-                    ),
-                    onSubmitted: (_) => _loadVenues(),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.verified_outlined,
+                        size: 16,
+                        color: Colors.white,
+                      ),
+                      SizedBox(width: 6),
+                      Text(
+                        'ROOMLY MARKETPLACE',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                SizedBox(
-                  width: 150,
-                  child: TextField(
-                    controller: _minGuests,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Min guests',
-                    ),
-                    onSubmitted: (_) => _loadVenues(),
+                const SizedBox(height: 16),
+                Text(
+                  'Find & book the right\nspace in minutes',
+                  style: (desktop
+                          ? Theme.of(context).textTheme.headlineMedium
+                          : Theme.of(context).textTheme.headlineSmall)
+                      ?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                    height: 1.15,
                   ),
                 ),
-                FilledButton.icon(
-                  onPressed: _loadingVenues ? null : _loadVenues,
-                  icon: const Icon(Icons.search),
-                  label: const Text('Search venues'),
+                const SizedBox(height: 10),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 640),
+                  child: Text(
+                    user == null
+                        ? 'Discover public community centres, boardrooms, and '
+                          'event halls. Create one free Roomly account to view '
+                          'room details, open time slots, and book any venue.'
+                        : 'Welcome back, ${user.email ?? 'customer'}. Select '
+                          'any participating venue below to explore open slots '
+                          'and book rooms.',
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Colors.white.withValues(alpha: 0.9),
+                      height: 1.45,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 10,
+                  children: user == null
+                      ? [
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: Colors.white,
+                              foregroundColor: const Color(0xFF01696F),
+                            ),
+                            onPressed: () => _openAuth(register: true),
+                            icon: const Icon(Icons.person_add_outlined),
+                            label: const Text('Create free account'),
+                          ),
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              side: BorderSide(
+                                color: Colors.white.withValues(alpha: 0.7),
+                              ),
+                            ),
+                            onPressed: () => _openAuth(register: false),
+                            icon: const Icon(Icons.login),
+                            label: const Text('Sign in'),
+                          ),
+                        ]
+                      : [
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: Colors.white,
+                              foregroundColor: const Color(0xFF01696F),
+                            ),
+                            onPressed: () {
+                              setState(() => _tab = 1);
+                              _loadAllMyBookings();
+                            },
+                            icon: const Icon(Icons.event_note_outlined),
+                            label: const Text('View my bookings'),
+                          ),
+                        ],
+                ),
+                const SizedBox(height: 24),
+                Container(
+                  padding: EdgeInsets.all(desktop ? 14 : 12),
+                  decoration: BoxDecoration(
+                    color: scheme.surface,
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.12),
+                        blurRadius: 16,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final wide = constraints.maxWidth >= 620;
+                      if (wide) {
+                        return Row(
+                          children: [
+                            Expanded(
+                              flex: 3,
+                              child: TextField(
+                                controller: _search,
+                                decoration: const InputDecoration(
+                                  labelText: 'Search venue, city, or room',
+                                  prefixIcon: Icon(Icons.search),
+                                  isDense: true,
+                                ),
+                                onSubmitted: (_) => _loadVenues(),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            SizedBox(
+                              width: 140,
+                              child: TextField(
+                                controller: _minGuests,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  labelText: 'Min guests',
+                                  prefixIcon: Icon(Icons.group_outlined),
+                                  isDense: true,
+                                ),
+                                onSubmitted: (_) => _loadVenues(),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            FilledButton.icon(
+                              onPressed: _loadingVenues ? null : _loadVenues,
+                              icon: const Icon(Icons.search),
+                              label: const Text('Search'),
+                            ),
+                          ],
+                        );
+                      }
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          TextField(
+                            controller: _search,
+                            decoration: const InputDecoration(
+                              labelText: 'Search venue, city, or room',
+                              prefixIcon: Icon(Icons.search),
+                              isDense: true,
+                            ),
+                            onSubmitted: (_) => _loadVenues(),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _minGuests,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Min guests',
+                                    prefixIcon: Icon(Icons.group_outlined),
+                                    isDense: true,
+                                  ),
+                                  onSubmitted: (_) => _loadVenues(),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              FilledButton.icon(
+                                onPressed: _loadingVenues ? null : _loadVenues,
+                                icon: const Icon(Icons.search),
+                                label: const Text('Search'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      );
+                    },
+                  ),
                 ),
               ],
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFeatureHighlights() {
+    final scheme = Theme.of(context).colorScheme;
+    final items = const [
+      (
+        icon: Icons.calendar_month_outlined,
+        title: 'Live open slots',
+        detail: 'Explore available dates and times across every venue once signed in.',
+      ),
+      (
+        icon: Icons.meeting_room_outlined,
+        title: 'Rooms & equipment',
+        detail: 'Add projectors, audio gear, or required setup items in one request.',
+      ),
+      (
+        icon: Icons.receipt_long_outlined,
+        title: 'Clear invoicing & emails',
+        detail: 'Transparent tax breakdown, Stripe checkout, and instant email receipts.',
+      ),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final columns = constraints.maxWidth >= 820
+            ? 3
+            : (constraints.maxWidth >= 520 ? 2 : 1);
+        final spacing = 12.0;
+        final cardWidth =
+            (constraints.maxWidth - spacing * (columns - 1)) / columns;
+
+        return Wrap(
+          spacing: spacing,
+          runSpacing: spacing,
+          children: items
+              .map(
+                (item) => SizedBox(
+                  width: cardWidth,
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: scheme.surface,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: scheme.outlineVariant.withValues(alpha: 0.7),
+                      ),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: scheme.primaryContainer,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(
+                            item.icon,
+                            size: 20,
+                            color: scheme.onPrimaryContainer,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.title,
+                                style: Theme.of(context).textTheme.titleSmall,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                item.detail,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              )
+              .toList(),
+        );
+      },
+    );
+  }
+
+  Widget _buildMarketplaceDirectory(bool desktop) {
+    final user = maybeDb?.auth.currentUser;
+    final scheme = Theme.of(context).colorScheme;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildHeroSection(desktop, user),
+        if (user == null) ...[
+          const SizedBox(height: 20),
+          _buildFeatureHighlights(),
+        ],
+        const SizedBox(height: 28),
+        Wrap(
+          spacing: 10,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              'Participating venues',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            if (!_loadingVenues && _venueError == null)
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: scheme.secondaryContainer,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '${_venues.length} ${_venues.length == 1 ? 'venue' : 'venues'}',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: scheme.onSecondaryContainer,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+          ],
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 14),
         if (_loadingVenues)
           const LinearProgressIndicator()
         else if (_venueError != null)
@@ -384,9 +721,7 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
                 children: [
                   Text(
                     _venueError!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
+                    style: TextStyle(color: scheme.error),
                   ),
                   const SizedBox(height: 12),
                   OutlinedButton(
@@ -398,13 +733,14 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
             ),
           )
         else if (_venues.isEmpty)
-          const Card(
+          Card(
             child: Padding(
-              padding: EdgeInsets.all(24),
+              padding: const EdgeInsets.all(24),
               child: Text(
                 'No participating venues match your search right now. '
                 'Organization administrators can enable external bookings in '
                 'Organization profile → External Marketplace and per room in Manage rooms.',
+                style: Theme.of(context).textTheme.bodyMedium,
               ),
             ),
           )
@@ -447,52 +783,83 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
     final horizon = (venue['booking_horizon_days'] as num?)?.toInt() ?? 30;
 
     return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.7)),
+      ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          RmMediaImage(
-            organizationId: orgId,
-            kind: 'welcome',
-            height: 160,
-            width: double.infinity,
-            fit: BoxFit.cover,
-            fallback: Container(
-              height: 160,
-              width: double.infinity,
-              color: scheme.surfaceContainerHighest,
-              alignment: Alignment.center,
-              padding: const EdgeInsets.all(16),
-              child: RmMediaImage(
+          Stack(
+            children: [
+              RmMediaImage(
                 organizationId: orgId,
-                kind: 'logo',
-                fit: BoxFit.contain,
-                height: 120,
-                fallback: const Icon(Icons.apartment_outlined, size: 48),
+                kind: 'welcome',
+                height: 170,
+                width: double.infinity,
+                fit: BoxFit.cover,
+                fallback: Container(
+                  height: 170,
+                  width: double.infinity,
+                  color: scheme.surfaceContainerHighest,
+                  alignment: Alignment.center,
+                  padding: const EdgeInsets.all(20),
+                  child: RmMediaImage(
+                    organizationId: orgId,
+                    kind: 'logo',
+                    fit: BoxFit.contain,
+                    height: 118,
+                    fallback: Icon(
+                      Icons.apartment_outlined,
+                      size: 48,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
               ),
-            ),
+              Positioned(
+                top: 12,
+                right: 12,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isMember
+                        ? scheme.primaryContainer
+                        : scheme.surface.withValues(alpha: 0.92),
+                    borderRadius: BorderRadius.circular(999),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.08),
+                        blurRadius: 6,
+                      ),
+                    ],
+                  ),
+                  child: Text(
+                    isMember ? 'Internal member' : 'Public venue',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: isMember
+                          ? scheme.onPrimaryContainer
+                          : scheme.onSurface,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
           Padding(
             padding: const EdgeInsets.all(20),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      name,
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    Chip(
-                      visualDensity: VisualDensity.compact,
-                      label: Text(
-                        isMember ? 'Internal member' : 'Public venue',
-                      ),
-                    ),
-                  ],
+                Text(
+                  name,
+                  style: Theme.of(context).textTheme.titleLarge,
                 ),
                 if (address.isNotEmpty) ...[
                   const SizedBox(height: 6),
