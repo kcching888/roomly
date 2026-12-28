@@ -21,13 +21,25 @@ class RmMedia {
   static final _cache = <String, Future<Map<String, dynamic>>>{};
 
   static Future<Map<String, dynamic>> load(String organizationId) {
-    return _cache.putIfAbsent(organizationId, () async {
-      final data = await _db.rpc('rm_public_branding', params: {
-        'p_organization_id': organizationId,
-      });
-      return data == null ? <String, dynamic>{}
-          : Map<String, dynamic>.from(data as Map);
+    final existing = _cache[organizationId];
+    if (existing != null) return existing;
+
+    final future = _db.rpc('rm_public_branding', params: {
+      'p_organization_id': organizationId,
+    }).then<Map<String, dynamic>>(
+      (data) => data == null
+          ? <String, dynamic>{}
+          : Map<String, dynamic>.from(data as Map),
+    );
+
+    _cache[organizationId] = future;
+    future.catchError((Object _) {
+      if (identical(_cache[organizationId], future)) {
+        _cache.remove(organizationId);
+      }
+      return <String, dynamic>{};
     });
+    return future;
   }
 
   static void refresh(String organizationId) {

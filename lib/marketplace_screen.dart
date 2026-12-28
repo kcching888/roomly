@@ -458,10 +458,18 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
             width: double.infinity,
             fit: BoxFit.cover,
             fallback: Container(
-              height: 140,
+              height: 160,
+              width: double.infinity,
               color: scheme.surfaceContainerHighest,
               alignment: Alignment.center,
-              child: const Icon(Icons.apartment_outlined, size: 48),
+              padding: const EdgeInsets.all(16),
+              child: RmMediaImage(
+                organizationId: orgId,
+                kind: 'logo',
+                fit: BoxFit.contain,
+                height: 120,
+                fallback: const Icon(Icons.apartment_outlined, size: 48),
+              ),
             ),
           ),
           Padding(
