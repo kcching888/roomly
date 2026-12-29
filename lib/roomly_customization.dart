@@ -180,7 +180,7 @@ class RmBrandTitle extends StatelessWidget {
 // Wrap each PAGE Scaffold once, not each dialog. It never covers page controls.
 const String kRoomlyAppVersion = String.fromEnvironment(
   'APP_VERSION',
-  defaultValue: '1.0.3+4',
+  defaultValue: '1.0.4+5',
 );
 
 class RmPageShell extends StatelessWidget {

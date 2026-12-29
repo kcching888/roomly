@@ -2421,6 +2421,59 @@ class _BookingHomeState extends State<BookingHome> {
                                   child: const Text('Decline'),
                                 ),
 
+                              if (!adminView &&
+                                  ((booking['booking_customer_type']
+                                          as String?) ??
+                                      (_isMember ? 'internal' : 'external')) ==
+                                      'external' &&
+                                  (((_bookingContext?['admin_email']
+                                                  as String?) ??
+                                              (_bookingContext?['contact_email']
+                                                  as String?) ??
+                                              '')
+                                          .trim())
+                                      .isNotEmpty)
+                                OutlinedButton.icon(
+                                  onPressed: () {
+                                    final email = ((_bookingContext?[
+                                                'admin_email'] as String?) ??
+                                            (_bookingContext?['contact_email']
+                                                as String?) ??
+                                            '')
+                                        .trim();
+                                    final title =
+                                        ((booking['title'] as String?) ??
+                                                'Booking')
+                                            .trim();
+                                    final room =
+                                        ((booking['room_name'] as String?) ??
+                                                '')
+                                            .trim();
+                                    final id =
+                                        ((booking['id'] as String?) ?? '')
+                                            .trim();
+                                    final subject = room.isNotEmpty
+                                        ? 'Booking inquiry: $title ($room)'
+                                        : 'Booking inquiry: $title';
+                                    final body = id.isNotEmpty
+                                        ? 'Booking reference: $id\n\n'
+                                        : '';
+                                    final uri = Uri(
+                                      scheme: 'mailto',
+                                      path: email,
+                                      query:
+                                          'subject=${Uri.encodeComponent(subject)}'
+                                          '${body.isNotEmpty ? '&body=${Uri.encodeComponent(body)}' : ''}',
+                                    );
+                                    launchUrl(
+                                      uri,
+                                      mode: LaunchMode.externalApplication,
+                                    );
+                                  },
+                                  icon: const Icon(Icons.mail_outline),
+                                  label: const Text('Contact admin'),
+                                ),
+
                               TextButton(
                                 onPressed: _changingStatus
                                     ? null

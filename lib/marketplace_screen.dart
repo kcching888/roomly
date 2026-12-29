@@ -1338,6 +1338,27 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
     );
   }
 
+  Future<void> _contactOrgAdmin(MarketRow booking) async {
+    final email = ((booking['organization_admin_email'] as String?) ?? '').trim();
+    if (email.isEmpty) return;
+    final title = ((booking['title'] as String?) ?? 'Booking').trim();
+    final room = ((booking['room_name'] as String?) ?? '').trim();
+    final bookingId = ((booking['id'] as String?) ?? '').trim();
+    final subjectText = room.isNotEmpty
+        ? 'Booking inquiry: $title ($room)'
+        : 'Booking inquiry: $title';
+    final bodyText = bookingId.isNotEmpty
+        ? 'Booking reference: $bookingId\n\n'
+        : '';
+    final uri = Uri(
+      scheme: 'mailto',
+      path: email,
+      query: 'subject=${Uri.encodeComponent(subjectText)}'
+          '${bodyText.isNotEmpty ? '&body=${Uri.encodeComponent(bodyText)}' : ''}',
+    );
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
   Widget _bookingCard(MarketRow booking) {
     final start = DateTime.parse(booking['starts_at'] as String);
     final end = DateTime.parse(booking['ends_at'] as String);
@@ -1347,6 +1368,11 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
     final active = status == 'pending' || status == 'confirmed';
     final future = start.isAfter(DateTime.now());
     final orgSlug = (booking['organization_slug'] as String?) ?? '';
+    final adminEmail =
+        ((booking['organization_admin_email'] as String?) ?? '').trim();
+    final isExternal =
+        ((booking['booking_customer_type'] as String?) ?? '') == 'external';
+    final showContactAdmin = isExternal && adminEmail.isNotEmpty;
     final equipment = (booking['equipment'] as List? ?? [])
         .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
@@ -1445,7 +1471,7 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
                   : '${money(booking['quoted_total_cents'] as num)} total',
               style: Theme.of(context).textTheme.titleMedium,
             ),
-            if (active && future) ...[
+            if ((active && future) || showContactAdmin) ...[
               const SizedBox(height: 12),
               Wrap(
                 spacing: 12,
@@ -1458,16 +1484,23 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
                       icon: const Icon(Icons.payment_outlined),
                       label: const Text('Pay with Stripe'),
                     ),
+                  if (showContactAdmin)
+                    OutlinedButton.icon(
+                      onPressed: () => _contactOrgAdmin(booking),
+                      icon: const Icon(Icons.mail_outline),
+                      label: const Text('Contact admin'),
+                    ),
                   if (orgSlug.isNotEmpty)
                     OutlinedButton(
                       onPressed: () => context.go('/o/$orgSlug'),
                       child: const Text('Open venue'),
                     ),
-                  TextButton(
-                    onPressed:
-                        _busyBookingAction ? null : () => _cancelBooking(booking),
-                    child: const Text('Cancel booking'),
-                  ),
+                  if (active && future)
+                    TextButton(
+                      onPressed:
+                          _busyBookingAction ? null : () => _cancelBooking(booking),
+                      child: const Text('Cancel booking'),
+                    ),
                 ],
               ),
             ],
