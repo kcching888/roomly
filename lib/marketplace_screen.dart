@@ -860,12 +860,11 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
   Future<void> _launchPartnerEmail() async {
     final email = _platformContactEmail.trim();
     if (email.isEmpty) return;
+    final subject = Uri.encodeComponent('List my room/venue on Roomly');
     final uri = Uri(
       scheme: 'mailto',
       path: email,
-      queryParameters: const {
-        'subject': 'List my room/venue on Roomly',
-      },
+      query: 'subject=$subject',
     );
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
