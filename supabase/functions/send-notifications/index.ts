@@ -493,15 +493,36 @@ async function sendEmail(
   }
 }
 
+function timingSafeEqual(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  if (ab.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ab.length; i++) {
+    diff |= ab[i] ^ bb[i];
+  }
+  return diff === 0;
+}
+
 Deno.serve(async (req: Request) => {
-  if (webhookSecret) {
-    const provided = req.headers.get("x-webhook-secret") ?? "";
-    if (provided !== webhookSecret) {
-      return new Response(JSON.stringify({ error: "Unauthorized" }), {
-        status: 401,
+  if (!webhookSecret) {
+    console.error("NOTIFICATION_WEBHOOK_SECRET is not configured.");
+    return new Response(
+      JSON.stringify({ error: "Notification webhook secret is not configured." }),
+      {
+        status: 500,
         headers: { "Content-Type": "application/json" },
-      });
-    }
+      },
+    );
+  }
+
+  const provided = req.headers.get("x-webhook-secret") ?? "";
+  if (!provided || !timingSafeEqual(provided, webhookSecret)) {
+    return new Response(JSON.stringify({ error: "Unauthorized" }), {
+      status: 401,
+      headers: { "Content-Type": "application/json" },
+    });
   }
 
   const batchLimit = mailtrapSandboxInboxId ? 10 : 25;

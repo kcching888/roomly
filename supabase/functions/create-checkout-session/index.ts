@@ -14,6 +14,25 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
+function resolveReturnBaseUrl(rawUrl: string | undefined, defaultAppUrl: string): string {
+  const fallback = defaultAppUrl.replace(/\/+$/, "");
+  if (!rawUrl) return fallback;
+  try {
+    const parsed = new URL(rawUrl);
+    const allowedOrigins = new Set<string>([
+      new URL(fallback).origin,
+      "https://kcching888.github.io",
+      "http://localhost:5000",
+    ]);
+    if (allowedOrigins.has(parsed.origin)) {
+      return rawUrl.replace(/\/+$/, "");
+    }
+  } catch {
+    // Fall back to configured app URL.
+  }
+  return fallback;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -52,9 +71,10 @@ Deno.serve(async (req: Request) => {
     const bookingId = payload.booking_id as string | undefined;
     const wantEmbedded = payload.embedded !== false;
     const publishableKey = Deno.env.get("STRIPE_PUBLISHABLE_KEY") ?? "";
-    const returnBaseUrl =
-      (payload.return_base_url as string | undefined)?.replace(/\/+$/, "") ||
-      defaultAppUrl.replace(/\/+$/, "");
+    const returnBaseUrl = resolveReturnBaseUrl(
+      payload.return_base_url as string | undefined,
+      defaultAppUrl,
+    );
 
     if (!bookingId) {
       return jsonResponse({ error: "booking_id is required." }, 400);
