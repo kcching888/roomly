@@ -275,6 +275,16 @@ function subjectFor(eventType: string, payload: Record<string, unknown>) {
       return `Welcome to Roomly!`;
     case "internal_member_added":
       return `Welcome to ${organization} · Internal member account ready`;
+    case "org_application_submitted":
+      return payload.is_admin_alert === true
+        ? `New venue listing application · ${organization}`
+        : `Venue application received · ${organization}`;
+    case "org_application_reviewed": {
+      const status = String(payload.status ?? "");
+      if (status === "approved") return `Your venue application was approved · ${organization}`;
+      if (status === "needs_info") return `More info needed for your venue application · ${organization}`;
+      return `Update on your venue application · ${organization}`;
+    }
     default:
       return `Roomly update · ${organization}`;
   }
@@ -443,6 +453,54 @@ function bodyFor(eventType: string, payload: Record<string, unknown>) {
         }
         <p><a href="${link}" style="display:inline-block; padding:10px 18px; background:#01696F; color:#ffffff; text-decoration:none; border-radius:6px; font-weight:600;">Open ${organization}</a></p>
         ${adminContactHtml(payload)}
+      `;
+    }
+
+    case "org_application_submitted": {
+      const isAdminAlert = payload.is_admin_alert === true;
+      const platformEmail = String(payload.platform_contact_email ?? "").trim();
+      if (isAdminAlert) {
+        return `
+          <p>A new organization has applied to list their room/venue on <strong>Roomly</strong>.</p>
+          <div style="margin:14px 0; padding:12px 16px; border:1px solid #dedad0; border-radius:8px; background:#faf9f5; font-size:14px;">
+            <div><strong>Organization:</strong> ${organization}</div>
+            <div><strong>Type:</strong> ${escapeHtml(payload.organization_type ?? "")}</div>
+            <div><strong>Address:</strong> ${escapeHtml(payload.venue_address ?? "")}</div>
+            <div><strong>Applicant:</strong> ${escapeHtml(payload.applicant_name ?? "")} (${escapeHtml(payload.applicant_role ?? "")})</div>
+            <div><strong>Email:</strong> ${escapeHtml(payload.applicant_email ?? "")}</div>
+            <div><strong>Verification document attached:</strong> ${payload.has_document === true ? "Yes" : "No"}</div>
+          </div>
+          <p><a href="${appUrl}/platform" style="display:inline-block; padding:10px 18px; background:#01696F; color:#ffffff; text-decoration:none; border-radius:6px; font-weight:600;">Review in Platform dashboard</a></p>
+        `;
+      }
+      return `
+        <p>Hi <strong>${escapeHtml(payload.applicant_name ?? "")}</strong>,</p>
+        <p>Thank you for applying to list <strong>${organization}</strong> on Roomly.</p>
+        <p>Our team will review your application and verification details, then email you with next steps.</p>
+        ${platformEmail ? `<p style="font-size:13px; color:#5c5a55;">Questions? Contact us at <a href="mailto:${escapeHtml(platformEmail)}" style="color:#01696F;">${escapeHtml(platformEmail)}</a>.</p>` : ""}
+      `;
+    }
+
+    case "org_application_reviewed": {
+      const status = String(payload.status ?? "");
+      const reviewNote = String(payload.review_note ?? "").trim();
+      const platformEmail = String(payload.platform_contact_email ?? "").trim();
+      const heading = status === "approved"
+        ? `Your application to list <strong>${organization}</strong> has been <strong>approved</strong>!`
+        : status === "needs_info"
+          ? `We need a bit more information to verify <strong>${organization}</strong>.`
+          : `Your application to list <strong>${organization}</strong> was not approved.`;
+      return `
+        <p>Hi <strong>${escapeHtml(payload.applicant_name ?? "")}</strong>,</p>
+        <p>${heading}</p>
+        ${reviewNote ? `<div style="margin:14px 0; padding:12px 16px; border:1px solid #dedad0; border-radius:8px; background:#faf9f5; font-size:14px;"><strong>Reviewer note:</strong> ${escapeHtml(reviewNote)}</div>` : ""}
+        ${
+          status === "approved"
+            ? `<p>Sign in to Roomly to set up your rooms, equipment, rates, and Stripe Connect onboarding. Your venue will stay unlisted on the public marketplace until you enable it.</p>
+               <p><a href="${appUrl}" style="display:inline-block; padding:10px 18px; background:#01696F; color:#ffffff; text-decoration:none; border-radius:6px; font-weight:600;">Open Roomly</a></p>`
+            : ""
+        }
+        ${platformEmail ? `<p style="font-size:13px; color:#5c5a55;">Questions? Contact us at <a href="mailto:${escapeHtml(platformEmail)}" style="color:#01696F;">${escapeHtml(platformEmail)}</a>.</p>` : ""}
       `;
     }
 

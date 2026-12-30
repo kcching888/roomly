@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'admin_rooms_screen.dart';
 import 'admin_calendar_screen.dart';
+import 'organization_application_screen.dart';
 
 import 'roomly_logo.dart';
 import 'roomly_customization.dart';
@@ -184,6 +185,17 @@ class _PlatformOrganizationsScreenState
     await _load();
   }
 
+  Future<void> _openApplications() async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => const PlatformApplicationsScreen(),
+      ),
+    );
+    if (!mounted) return;
+    await _load();
+  }
+
   Future<void> _openPlatformSettings() async {
     await showDialog<void>(
       context: context,
@@ -198,6 +210,11 @@ class _PlatformOrganizationsScreenState
       appBar: AppBar(
         title: const RmBrandTitle(title: 'Platform dashboard'),
         actions: [
+          IconButton(
+            tooltip: 'Venue applications',
+            onPressed: _openApplications,
+            icon: const Icon(Icons.fact_check_outlined),
+          ),
           IconButton(
             tooltip: 'Platform contact settings',
             onPressed: _openPlatformSettings,

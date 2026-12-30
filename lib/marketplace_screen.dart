@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'main.dart' hide Row;
+import 'organization_application_screen.dart';
 import 'roomly_customization.dart';
 
 typedef MarketRow = Map<String, dynamic>;
@@ -857,6 +858,48 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
     );
   }
 
+  Future<void> _openVenueApplication() async {
+    if (maybeDb?.auth.currentUser == null) {
+      final choice = await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Sign in to apply'),
+          content: const Text(
+            'Please sign in or create a Roomly account before submitting '
+            'an application to list your room/venue.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            OutlinedButton(
+              onPressed: () => Navigator.pop(dialogContext, 'signin'),
+              child: const Text('Sign in'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, 'register'),
+              child: const Text('Create account'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || choice == null) return;
+      await showDialog<void>(
+        context: context,
+        builder: (_) => AuthDialog(initialRegister: choice == 'register'),
+      );
+      if (!mounted || maybeDb?.auth.currentUser == null) return;
+    }
+
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => const OrganizationApplicationScreen(),
+      ),
+    );
+  }
+
   Future<void> _launchPartnerEmail() async {
     final email = _platformContactEmail.trim();
     if (email.isEmpty) return;
@@ -985,8 +1028,13 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
             spacing: 10,
             runSpacing: 8,
             children: [
+              FilledButton.icon(
+                onPressed: _openVenueApplication,
+                icon: const Icon(Icons.add_business_outlined),
+                label: const Text('Apply to list venue'),
+              ),
               if (email.isNotEmpty)
-                FilledButton.icon(
+                OutlinedButton.icon(
                   onPressed: _launchPartnerEmail,
                   icon: const Icon(Icons.email_outlined),
                   label: const Text('Contact us to join'),
