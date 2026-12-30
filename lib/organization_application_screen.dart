@@ -660,6 +660,24 @@ class _PlatformApplicationsScreenState
     }
   }
 
+  Future<void> _openWebsite(String rawUrl) async {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return;
+    final normalized =
+        trimmed.startsWith('http://') || trimmed.startsWith('https://')
+            ? trimmed
+            : 'https://$trimmed';
+    final uri = Uri.tryParse(normalized);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Invalid website URL.')),
+      );
+      return;
+    }
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
   Future<void> _openDocument(String path) async {
     try {
       final url = await _db.storage
@@ -842,7 +860,27 @@ class _PlatformApplicationsScreenState
             const SizedBox(height: 6),
             Text('${app['organization_type']} · ${app['province']} · ${app['timezone']}'),
             Text('Address: ${app['venue_address']}'),
-            if (website.isNotEmpty) SelectableText('Website: $website'),
+            if (website.isNotEmpty)
+              Wrap(
+                spacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Text('Website:'),
+                  MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      onTap: () => _openWebsite(website),
+                      child: Text(
+                        website,
+                        style: TextStyle(
+                          color: scheme.primary,
+                          decoration: TextDecoration.underline,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             SelectableText(
               'Applicant: ${app['applicant_name']} (${app['applicant_role']}) · $email',
             ),
